@@ -1,8 +1,9 @@
-import 'dart:io';
 import 'package:boss_ai/l10n/localization.dart';
+import 'package:boss_ai/models/memory_skill_models.dart';
 import 'package:boss_ai/models/openjarvis_mode.dart';
 import 'package:boss_ai/screens/home_screen.dart';
 import 'package:boss_ai/services/memory_skill_service.dart';
+import 'package:boss_ai/services/voice_service.dart';
 import 'package:boss_ai/theme/boss_theme.dart';
 import 'package:boss_ai/widgets/jarvis_voice_orb_hud.dart';
 import 'package:boss_ai/widgets/kettvan_armor_robot.dart';
@@ -10,6 +11,62 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _InMemorySkillService extends MemorySkillService {
+  MemoryDocument _doc = MemoryDocument.empty();
+  List<JarvisSkill> _skills = MemorySkillService.catalogSkills.take(2).toList();
+  final List<ExecutionTrace> _traces = [];
+  List<ScheduledMonitorTask> _monitors = MemorySkillService.defaultMonitors;
+
+  @override
+  Future<MemoryDocument> loadMemory() async => _doc;
+
+  @override
+  Future<void> saveMemory(MemoryDocument doc) async {
+    _doc = doc;
+  }
+
+  @override
+  Future<List<JarvisSkill>> loadSkills() async => _skills;
+
+  @override
+  Future<void> saveSkills(List<JarvisSkill> skills) async {
+    _skills = skills;
+  }
+
+  @override
+  Future<List<ExecutionTrace>> loadTraces() async => _traces;
+
+  @override
+  Future<List<ScheduledMonitorTask>> loadMonitors() async => _monitors;
+
+  @override
+  Future<void> saveMonitors(List<ScheduledMonitorTask> tasks) async {
+    _monitors = tasks;
+  }
+}
+
+class _NoOpVoiceService extends VoiceService {
+  @override
+  void configureHandlers({
+    required void Function() onStart,
+    required void Function() onComplete,
+  }) {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<String> speak({
+    required String text,
+    required double speed,
+    required double pitch,
+    bool useElevenLabs = false,
+    String elevenLabsApiKey = '',
+    String elevenLabsVoiceId = '',
+  }) async =>
+      'noop';
+}
 
 void main() {
   test('BossColors uses #040812 backdrop with amber and deep blue and zero green', () {
@@ -69,17 +126,14 @@ void main() {
 
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
-    final tempDir = await Directory.systemTemp.createTemp('boss_ai_home_test_');
-    addTearDown(() => tempDir.delete(recursive: true));
 
     await tester.pumpWidget(
       MaterialApp(
         theme: buildBossTheme(),
         home: HomeScreen(
           showStartup: false,
-          memorySkillService: MemorySkillService(
-            baseDirProvider: () async => tempDir,
-          ),
+          memorySkillService: _InMemorySkillService(),
+          voiceService: _NoOpVoiceService(),
         ),
       ),
     );

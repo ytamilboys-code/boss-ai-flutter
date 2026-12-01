@@ -30,11 +30,13 @@ import 'video_editor_screen.dart';
 class HomeScreen extends StatefulWidget {
   final bool showStartup;
   final MemorySkillService? memorySkillService;
+  final VoiceService? voiceService;
 
   const HomeScreen({
     super.key,
     this.showStartup = true,
     this.memorySkillService,
+    this.voiceService,
   });
 
   @override
@@ -44,7 +46,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _ai = AiService();
   final _store = SecretStore();
-  final _voice = VoiceService();
+  late final VoiceService _voice = widget.voiceService ?? VoiceService();
   final _notifications = ReminderNotificationService();
   late final MemorySkillService _memoryService =
       widget.memorySkillService ?? MemorySkillService();
