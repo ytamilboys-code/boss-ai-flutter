@@ -175,7 +175,7 @@ class MemorySkillService {
     if (trimmed.isEmpty) return doc;
 
     final nameMatch = RegExp(
-      r'(?:my name is|call me|i am|என் பெயர்)\s+([A-Za-z\u0B80-\u0BFF][A-Za-z0-9_\u0B80-\u0BFF ]{1,24})',
+      r'(?:my name is|call me|i am|என் பெயர்)\s+([A-Za-z\u0B80-\u0BFF][A-Za-z0-9_\u0B80-\u0BFF]*(?:\s+(?!(?:and|or|but|who|that|from|working|living|in|on|at|to|is|am|மற்றும்)\b)[A-Za-z\u0B80-\u0BFF][A-Za-z0-9_\u0B80-\u0BFF]*)?)',
       caseSensitive: false,
     ).firstMatch(trimmed);
     if (nameMatch != null) {

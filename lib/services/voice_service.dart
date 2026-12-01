@@ -5,17 +5,20 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 
 class VoiceService {
-  final FlutterTts _tts;
-  final AudioPlayer _audioPlayer;
+  FlutterTts? _tts;
+  AudioPlayer? _audioPlayer;
   final http.Client _client;
 
   VoiceService({
     FlutterTts? tts,
     AudioPlayer? audioPlayer,
     http.Client? client,
-  })  : _tts = tts ?? FlutterTts(),
-        _audioPlayer = audioPlayer ?? AudioPlayer(),
+  })  : _tts = tts,
+        _audioPlayer = audioPlayer,
         _client = client ?? http.Client();
+
+  FlutterTts get _ttsInstance => _tts ??= FlutterTts();
+  AudioPlayer get _audioPlayerInstance => _audioPlayer ??= AudioPlayer();
 
   static const wakeWords = ['jarvis', 'kettvan', 'ஜார்விஸ்', 'கெட்டவன்'];
 
@@ -40,12 +43,13 @@ class VoiceService {
     required void Function() onStart,
     required void Function() onComplete,
   }) {
-    _tts.setStartHandler(onStart);
-    _tts.setCompletionHandler(onComplete);
-    _tts.setCancelHandler(onComplete);
-    _tts.setErrorHandler((_) => onComplete());
+    final tts = _ttsInstance;
+    tts.setStartHandler(onStart);
+    tts.setCompletionHandler(onComplete);
+    tts.setCancelHandler(onComplete);
+    tts.setErrorHandler((_) => onComplete());
 
-    _audioPlayer.onPlayerStateChanged.listen((state) {
+    _audioPlayerInstance.onPlayerStateChanged.listen((state) {
       if (state == PlayerState.playing) {
         onStart();
       } else if (state == PlayerState.completed || state == PlayerState.stopped) {
@@ -55,8 +59,8 @@ class VoiceService {
   }
 
   Future<void> stop() async {
-    await _tts.stop();
-    await _audioPlayer.stop();
+    await _tts?.stop();
+    await _audioPlayer?.stop();
   }
 
   /// Fetches ElevenLabs TTS MP3 bytes; throws descriptive error on 401/429/404.
@@ -120,19 +124,20 @@ class VoiceService {
           apiKey: elevenLabsApiKey,
           voiceId: elevenLabsVoiceId,
         );
-        await _audioPlayer.stop();
-        await _audioPlayer.play(BytesSource(audioBytes));
+        await _audioPlayerInstance.stop();
+        await _audioPlayerInstance.play(BytesSource(audioBytes));
         return 'elevenlabs';
       } catch (_) {
         // Fall back smoothly to local Android TTS when offline or credits exhausted.
       }
     }
 
+    final tts = _ttsInstance;
     final hasTamil = RegExp(r'[\u0B80-\u0BFF]').hasMatch(clean);
-    await _tts.setLanguage(hasTamil ? 'ta-IN' : 'en-IN');
-    await _tts.setSpeechRate((speed * 0.5).clamp(0.2, 1.0));
-    await _tts.setPitch(pitch.clamp(0.5, 1.6));
-    await _tts.speak(clean);
+    await tts.setLanguage(hasTamil ? 'ta-IN' : 'en-IN');
+    await tts.setSpeechRate((speed * 0.5).clamp(0.2, 1.0));
+    await tts.setPitch(pitch.clamp(0.5, 1.6));
+    await tts.speak(clean);
     return 'flutter_tts';
   }
 }
