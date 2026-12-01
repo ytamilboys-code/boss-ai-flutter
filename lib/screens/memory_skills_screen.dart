@@ -278,7 +278,9 @@ class _MemorySkillsScreenState extends State<MemorySkillsScreen>
                   ),
                 ),
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     OutlinedButton(
                       onPressed: () {
@@ -289,7 +291,6 @@ class _MemorySkillsScreenState extends State<MemorySkillsScreen>
                       },
                       child: Text(isSelected ? 'Active Mode' : 'Set Active'),
                     ),
-                    const SizedBox(width: 8),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: BossColors.amberGlow,

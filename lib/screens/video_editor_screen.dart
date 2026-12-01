@@ -257,8 +257,10 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
               const SizedBox(height: 12),
               AntiGemGlassCard(child: _buildStageBody(analysis)),
               const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
                   OutlinedButton.icon(
                     onPressed: _activeStage > 1
