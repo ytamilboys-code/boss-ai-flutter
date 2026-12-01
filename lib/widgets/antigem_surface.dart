@@ -34,7 +34,6 @@ class AntiGemGlassCard extends StatelessWidget {
     final effectiveBorder = borderColor ?? BossColors.borderCrisp;
 
     Widget content = Container(
-      padding: padding ?? const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: effectiveSurface,
         borderRadius: radius,
@@ -55,20 +54,25 @@ class AntiGemGlassCard extends StatelessWidget {
                 ),
               ],
       ),
-      child: child,
-    );
-
-    if (onTap != null) {
-      content = Material(
+      child: Material(
         color: Colors.transparent,
         borderRadius: radius,
-        child: InkWell(
-          borderRadius: radius,
-          onTap: onTap,
-          child: content,
-        ),
-      );
-    }
+        clipBehavior: Clip.antiAlias,
+        child: onTap != null
+            ? InkWell(
+                borderRadius: radius,
+                onTap: onTap,
+                child: Padding(
+                  padding: padding ?? const EdgeInsets.all(14),
+                  child: child,
+                ),
+              )
+            : Padding(
+                padding: padding ?? const EdgeInsets.all(14),
+                child: child,
+              ),
+      ),
+    );
 
     if (blur) {
       content = ClipRRect(

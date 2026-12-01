@@ -468,14 +468,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
               )
             else
               ..._brollResults.map(
-                (m) => Container(
+                (m) => AntiGemGlassCard(
                   margin: const EdgeInsets.only(bottom: 8),
-                  decoration: BoxDecoration(
-                    color: BossColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: BossColors.borderCrisp, width: 1),
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  surfaceColor: BossColors.surfaceElevated,
+                  borderRadius: 12,
                   child: ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.movie_filter, color: BossColors.blueCore),
                     title: Text('Query: ${m.query}'),
                     subtitle: Text('${m.source} • ${m.line}'),

@@ -1569,39 +1569,45 @@ class _HomeScreenState extends State<HomeScreen> {
     required bool selected,
     required VoidCallback onTap,
   }) {
+    final radius = BorderRadius.circular(14);
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: selected
             ? BossColors.surfaceGlass
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: radius,
         border: Border.all(
           color: selected ? BossColors.borderCrisp : Colors.transparent,
           width: 1,
         ),
       ),
-      child: ListTile(
-        dense: true,
-        leading: Icon(icon, color: color, size: 21),
-        title: Text(
-          title,
-          style: const TextStyle(
-            color: BossColors.textPrimary,
-            fontSize: 13.5,
-            fontWeight: FontWeight.w500,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          dense: true,
+          leading: Icon(icon, color: color, size: 21),
+          title: Text(
+            title,
+            style: const TextStyle(
+              color: BossColors.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
           ),
-        ),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle,
-                style: const TextStyle(
-                  color: BossColors.textMuted,
-                  fontSize: 11,
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: BossColors.textMuted,
+                    fontSize: 11,
+                  ),
                 ),
-              ),
-        onTap: onTap,
+          onTap: onTap,
+        ),
       ),
     );
   }
