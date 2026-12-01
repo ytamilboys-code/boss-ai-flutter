@@ -7,15 +7,20 @@ import '../services/memory_skill_service.dart';
 import '../services/secret_store.dart';
 import '../services/video_editor_service.dart';
 import '../theme/boss_theme.dart';
+import '../widgets/antigem_surface.dart';
 
 class VideoEditorScreen extends StatefulWidget {
   final MemorySkillService memorySkillService;
   final void Function(String prompt) onAskAiInChat;
+  final bool embedded;
+  final VoidCallback? onSwitchToChat;
 
   const VideoEditorScreen({
     super.key,
     required this.memorySkillService,
     required this.onAskAiInChat,
+    this.embedded = false,
+    this.onSwitchToChat,
   });
 
   @override
@@ -125,132 +130,182 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     );
   }
 
+  void _askAiAboutStage(VideoStageSpec stage) {
+    final prompt =
+        'Help me with Video Editor Stage ${stage.stageNumber} (${stage.title}) using ${stage.tools.join(", ")}. '
+        'Current transcript: "${_transcriptCtrl.text}". Aspect: ${_project.aspectRatio}, Resolution: ${_project.resolution}.';
+    if (widget.embedded) {
+      widget.onSwitchToChat?.call();
+    } else {
+      Navigator.pop(context);
+    }
+    widget.onAskAiInChat(prompt);
+  }
+
   @override
   Widget build(BuildContext context) {
     final stage = kVideoEditorStages[_activeStage - 1];
     final analysis = _analysis;
+
+    final content = Column(
+      children: [
+        if (widget.embedded)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+            child: Row(
+              children: [
+                const AntiGemStatusDot(color: BossColors.amberGlow, size: 7),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '8-Stage AI Video Studio',
+                    style: TextStyle(
+                      color: BossColors.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                AntiGemPill(
+                  leading: const Icon(
+                    Icons.auto_awesome,
+                    size: 14,
+                    color: BossColors.amberGlow,
+                  ),
+                  label: 'Ask KETTVAN',
+                  active: true,
+                  accentColor: BossColors.amberGlow,
+                  onTap: () => _askAiAboutStage(stage),
+                ),
+              ],
+            ),
+          ),
+        SizedBox(
+          height: 62,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            itemCount: kVideoEditorStages.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final s = kVideoEditorStages[idx];
+              final isSelected = _activeStage == s.stageNumber;
+              final isDone = _project.completedStages.contains(s.stageNumber);
+              return AntiGemPill(
+                active: isSelected,
+                accentColor: isSelected
+                    ? BossColors.amberGlow
+                    : (isDone ? BossColors.blueCore : BossColors.borderCrisp),
+                leading: CircleAvatar(
+                  radius: 10,
+                  backgroundColor: isSelected
+                      ? BossColors.amberGlow
+                      : (isDone ? BossColors.blueCore : BossColors.steelSlate),
+                  child: Text(
+                    '${s.stageNumber}',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                      color: BossColors.bgDark,
+                    ),
+                  ),
+                ),
+                label: s.title,
+                maxWidth: 220,
+                onTap: () => setState(() => _activeStage = s.stageNumber),
+              );
+            },
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+            children: [
+              AntiGemGlassCard(
+                borderColor: BossColors.amberGlow.withValues(alpha: 0.35),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'STAGE ${stage.stageNumber} OF 8 • ${stage.title.toUpperCase()}',
+                      style: const TextStyle(
+                        color: BossColors.amberGlow,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      stage.subtitle,
+                      style: const TextStyle(
+                        color: BossColors.textMuted,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: stage.tools
+                          .map((t) => Chip(label: Text(t, style: const TextStyle(fontSize: 11))))
+                          .toList(),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              AntiGemGlassCard(child: _buildStageBody(analysis)),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _activeStage > 1
+                        ? () => setState(() => _activeStage--)
+                        : null,
+                    icon: const Icon(Icons.arrow_back),
+                    label: const Text('Prev'),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: BossColors.blueCore,
+                      foregroundColor: BossColors.bgDark,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        _project.completedStages.add(_activeStage);
+                        if (_activeStage < 8) _activeStage++;
+                      });
+                    },
+                    icon: Icon(_activeStage < 8 ? Icons.arrow_forward : Icons.check),
+                    label: Text(_activeStage < 8 ? 'Complete & Next' : 'Mark Done'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (widget.embedded) {
+      return content;
+    }
+
     return Scaffold(
+      backgroundColor: BossColors.bgCanvas,
       appBar: AppBar(
         title: const Text('8-Stage AI Video Editor Studio'),
         actions: [
           IconButton(
             tooltip: 'Ask KETTVAN AI about this stage',
             icon: const Icon(Icons.auto_awesome, color: BossColors.amberGlow),
-            onPressed: () {
-              Navigator.pop(context);
-              widget.onAskAiInChat(
-                'Help me with Video Editor Stage ${stage.stageNumber} (${stage.title}) using ${stage.tools.join(", ")}. '
-                'Current transcript: "${_transcriptCtrl.text}". Aspect: ${_project.aspectRatio}, Resolution: ${_project.resolution}.',
-              );
-            },
+            onPressed: () => _askAiAboutStage(stage),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          SizedBox(
-            height: 76,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              itemCount: kVideoEditorStages.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, idx) {
-                final s = kVideoEditorStages[idx];
-                final isSelected = _activeStage == s.stageNumber;
-                final isDone = _project.completedStages.contains(s.stageNumber);
-                return ChoiceChip(
-                  selected: isSelected,
-                  selectedColor: BossColors.amberGlow.withValues(alpha: 0.25),
-                  avatar: CircleAvatar(
-                    backgroundColor: isSelected
-                        ? BossColors.amberGlow
-                        : (isDone ? BossColors.blueCore : BossColors.steelSlate),
-                    child: Text(
-                      '${s.stageNumber}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: BossColors.bgDark,
-                      ),
-                    ),
-                  ),
-                  label: Text(s.title),
-                  onSelected: (_) => setState(() => _activeStage = s.stageNumber),
-                );
-              },
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'STAGE ${stage.stageNumber} OF 8 • ${stage.title.toUpperCase()}',
-                          style: const TextStyle(
-                            color: BossColors.amberGlow,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.1,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          stage.subtitle,
-                          style: const TextStyle(color: BossColors.textMuted, fontSize: 12.5),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: stage.tools
-                              .map((t) => Chip(label: Text(t, style: const TextStyle(fontSize: 11))))
-                              .toList(),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _buildStageBody(analysis),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _activeStage > 1
-                          ? () => setState(() => _activeStage--)
-                          : null,
-                      icon: const Icon(Icons.arrow_back),
-                      label: const Text('Prev'),
-                    ),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: BossColors.blueCore,
-                        foregroundColor: BossColors.bgDark,
-                      ),
-                      onPressed: () {
-                        setState(() {
-                          _project.completedStages.add(_activeStage);
-                          if (_activeStage < 8) _activeStage++;
-                        });
-                      },
-                      icon: Icon(_activeStage < 8 ? Icons.arrow_forward : Icons.check),
-                      label: Text(_activeStage < 8 ? 'Complete & Next' : 'Mark Done'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+      body: content,
     );
   }
 
@@ -292,6 +347,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: ['ClearerVoice-Studio', 'resemble-enhance', 'Demucs']
                   .map((t) => ChoiceChip(
                         label: Text(t),
@@ -316,6 +372,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           children: [
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: ['faster-whisper (free)', 'mlx-whisper (Mac)', 'ElevenLabs Scribe']
                   .map((t) => ChoiceChip(
                         label: Text(t),
@@ -340,6 +397,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: const Text('Remove Filler Words (um, uh, like, basically)'),
               value: _project.removeFillers,
               onChanged: (v) => setState(() => _project.removeFillers = v),
@@ -352,29 +410,32 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
               divisions: 13,
               onChanged: (v) => setState(() => _project.pauseThresholdSec = v),
             ),
-            Card(
-              color: BossColors.cardElevated,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Cut Analysis: ${analysis.detectedFillers.length} fillers • ${analysis.pauseMarkersRemoved} pauses removed',
-                      style: const TextStyle(
-                        color: BossColors.amberGlow,
-                        fontWeight: FontWeight.bold,
-                      ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: BossColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: BossColors.borderCrisp, width: 1),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cut Analysis: ${analysis.detectedFillers.length} fillers • ${analysis.pauseMarkersRemoved} pauses removed',
+                    style: const TextStyle(
+                      color: BossColors.amberGlow,
+                      fontWeight: FontWeight.bold,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      analysis.cleanedTranscript.isEmpty
-                          ? '(Empty transcript)'
-                          : analysis.cleanedTranscript,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    analysis.cleanedTranscript.isEmpty
+                        ? '(Empty transcript)'
+                        : analysis.cleanedTranscript,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ],
               ),
             ),
           ],
@@ -387,12 +448,17 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
               onPressed: _searchingBroll ? null : _runBrollSearch,
               icon: const Icon(Icons.search),
               label: Text(
-                _searchingBroll ? 'Searching...' : 'Match B-Roll Cues (stock-media-skill / Pexels)',
+                _searchingBroll
+                    ? 'Searching...'
+                    : 'Match B-Roll Cues (stock-media-skill / Pexels)',
               ),
             ),
             if (_brollError != null) ...[
               const SizedBox(height: 8),
-              Text(_brollError!, style: const TextStyle(color: BossColors.errorCoral, fontSize: 12)),
+              Text(
+                _brollError!,
+                style: const TextStyle(color: BossColors.errorCoral, fontSize: 12),
+              ),
             ],
             const SizedBox(height: 10),
             if (_brollResults.isEmpty)
@@ -402,7 +468,13 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
               )
             else
               ..._brollResults.map(
-                (m) => Card(
+                (m) => Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: BossColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: BossColors.borderCrisp, width: 1),
+                  ),
                   child: ListTile(
                     leading: const Icon(Icons.movie_filter, color: BossColors.blueCore),
                     title: Text('Query: ${m.query}'),
@@ -444,6 +516,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: ['Remotion', 'HyperFrames', 'GSAP', 'three.js', 'Manim']
                   .map((e) => ChoiceChip(
                         label: Text(e),
@@ -453,6 +526,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                   .toList(),
             ),
             SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: const Text('Place Captions Below Neck Safe-Zone'),
               value: _project.captionsBelowNeck,
               onChanged: (v) => setState(() => _project.captionsBelowNeck = v),
@@ -470,9 +544,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: analysis.captionChunks
-                  .map((c) => Chip(label: Text(c)))
-                  .toList(),
+              children: analysis.captionChunks.map((c) => Chip(label: Text(c))).toList(),
             ),
           ],
         );
@@ -510,6 +582,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: const Text('Optional FlashVSR AI Upscale Pass'),
               value: _project.upscaleFlashVsr,
               onChanged: (v) => setState(() => _project.upscaleFlashVsr = v),
@@ -523,9 +596,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: BossColors.bgTopBar,
+                color: BossColors.bgCanvas,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: BossColors.borderSubtle),
+                border: Border.all(color: BossColors.borderCrisp, width: 1),
               ),
               child: SelectableText(
                 script,

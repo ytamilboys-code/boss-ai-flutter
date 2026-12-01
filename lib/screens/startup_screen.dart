@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/localization.dart';
 import '../theme/boss_theme.dart';
+import '../widgets/antigem_surface.dart';
 import '../widgets/glitter_overlay.dart';
 import '../widgets/kettvan_armor_robot.dart';
 
@@ -64,7 +65,7 @@ class _StartupScreenState extends State<StartupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: BossColors.bgDark,
+      backgroundColor: BossColors.bgCanvas,
       body: Stack(
         children: [
           GlitterOverlay(
@@ -81,35 +82,46 @@ class _StartupScreenState extends State<StartupScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Text(
-                            'JARVIS • OPENJARVIS • KETTVAN',
-                            style: TextStyle(
-                              color: BossColors.amberGlow,
-                              fontSize: 11,
-                              letterSpacing: 2,
-                              fontWeight: FontWeight.bold,
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.asset(
+                              'assets/images/kettvan_logo.png',
+                              width: 34,
+                              height: 34,
                             ),
                           ),
-                          SizedBox(height: 2),
-                          Text(
-                            'BOSS AI COMMAND',
-                            style: TextStyle(
-                              color: BossColors.textPrimary,
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
+                          const SizedBox(width: 10),
+                          const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'JARVIS • OPENJARVIS • KETTVAN',
+                                style: TextStyle(
+                                  color: BossColors.amberGlow,
+                                  fontSize: 10.5,
+                                  letterSpacing: 1.6,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'BOSS AI COMMAND',
+                                style: TextStyle(
+                                  color: BossColors.textPrimary,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                      TextButton(
-                        onPressed: widget.onFinished,
-                        child: const Text(
-                          'Skip',
-                          style: TextStyle(color: BossColors.blueCore),
-                        ),
+                      AntiGemPill(
+                        label: 'Skip',
+                        onTap: widget.onFinished,
+                        accentColor: BossColors.blueCore,
                       ),
                     ],
                   ),
@@ -119,33 +131,33 @@ class _StartupScreenState extends State<StartupScreen> {
                     glitterEnabled: widget.glitterEnabled,
                     useVectorRobot: widget.useVectorRobot,
                     fullBody: true,
-                    size: 250,
+                    size: 240,
                   ),
-                  Container(
-                    width: double.infinity,
+                  AntiGemGlassCard(
+                    blur: true,
+                    borderRadius: 20,
                     padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: BossColors.cardDark,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: BossColors.amberGlow.withValues(alpha: 0.45),
-                      ),
-                    ),
+                    borderColor: BossColors.amberGlow.withValues(alpha: 0.40),
+                    glowColor: BossColors.blueCore,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _bootRow('1', _vaultStatus, BossColors.blueCore),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         _bootRow('2', _memoryStatus, BossColors.amberBright),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         _bootRow('3', _aiStatus, BossColors.textMuted),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 16),
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton(
                             style: FilledButton.styleFrom(
                               backgroundColor: BossColors.amberGlow,
                               foregroundColor: BossColors.bgDark,
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                             ),
                             onPressed: widget.onFinished,
                             child: Text(
@@ -169,19 +181,19 @@ class _StartupScreenState extends State<StartupScreen> {
   Widget _bootRow(String idx, String text, Color color) => Row(
         children: [
           Container(
-            width: 20,
-            height: 20,
+            width: 22,
+            height: 22,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: color.withValues(alpha: 0.16),
-              border: Border.all(color: color.withValues(alpha: 0.55)),
+              color: color.withValues(alpha: 0.14),
+              border: Border.all(color: color.withValues(alpha: 0.55), width: 1),
             ),
             child: Text(
               idx,
               style: TextStyle(
                 color: color,
-                fontSize: 10,
+                fontSize: 10.5,
                 fontWeight: FontWeight.bold,
               ),
             ),

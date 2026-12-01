@@ -18,8 +18,9 @@ import '../services/reminder_notification_service.dart';
 import '../services/secret_store.dart';
 import '../services/voice_service.dart';
 import '../theme/boss_theme.dart';
+import '../widgets/antigem_surface.dart';
 import '../widgets/glitter_overlay.dart';
-import '../widgets/kettvan_armor_robot.dart';
+import '../widgets/jarvis_voice_orb_hud.dart';
 import 'memory_skills_screen.dart';
 import 'reminders_monitors_screen.dart';
 import 'settings_screen.dart';
@@ -53,6 +54,9 @@ class _HomeScreenState extends State<HomeScreen> {
   final _scroll = ScrollController();
 
   late bool _showStartup = widget.showStartup;
+  int _activeTab = 0; // 0: Chat, 1: OpenJarvis, 2: Video Studio, 3: Automation, 4: Settings
+  bool _orbExpanded = false;
+
   bool _busy = false;
   bool _listening = false;
   bool _speaking = false;
@@ -66,6 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _rawMode = false;
 
   AiProvider _provider = AiProvider.openRouter;
+  late String _activeModel = AiProvider.openRouter.defaultModel;
   OpenJarvisMode _mode = OpenJarvisMode.chatSimple;
   AppUiLanguage _uiLang = AppUiLanguage.bilingual;
   AssistantLanguage _assistantLang = AssistantLanguage.auto;
@@ -83,19 +88,21 @@ class _HomeScreenState extends State<HomeScreen> {
   Uint8List? _selectedImage;
   ParsedReminder? _pendingReminder;
   ParsedPhoneAction? _pendingPhoneAction;
-  String _statusBanner = 'JARVIS CORE • READY';
+  String? _hudOverrideStatus;
 
   @override
   void initState() {
     super.initState();
-    _voice.configureHandlers(
-      onStart: () {
-        if (mounted) setState(() => _speaking = true);
-      },
-      onComplete: () {
-        if (mounted) setState(() => _speaking = false);
-      },
-    );
+    try {
+      _voice.configureHandlers(
+        onStart: () {
+          if (mounted) setState(() => _speaking = true);
+        },
+        onComplete: () {
+          if (mounted) setState(() => _speaking = false);
+        },
+      );
+    } catch (_) {}
     _loadPrefs();
   }
 
@@ -137,18 +144,21 @@ class _HomeScreenState extends State<HomeScreen> {
     _ttsSpeed = prefs.getDouble('ttsSpeed') ?? 1.0;
     _ttsPitch = prefs.getDouble('ttsPitch') ?? 1.0;
 
-    final pName = await _store.read('provider');
-    if (pName != null) {
-      _provider = AiProvider.values.firstWhere(
-        (e) => e.name == pName,
-        orElse: () => AiProvider.openRouter,
-      );
-    }
+    try {
+      final pName = await _store.read('provider');
+      if (pName != null) {
+        _provider = AiProvider.values.firstWhere(
+          (e) => e.name == pName,
+          orElse: () => AiProvider.openRouter,
+        );
+      }
+      _activeModel = await _store.readProviderModel(_provider);
+    } catch (_) {}
 
     _memory = await _memoryService.loadMemory();
     _skills = await _memoryService.loadSkills();
     if (mounted) {
-      setState(() => _statusBanner = '${_provider.label} • ${_mode.shortTag}');
+      setState(() => _hudOverrideStatus = null);
     }
   }
 
@@ -182,6 +192,45 @@ class _HomeScreenState extends State<HomeScreen> {
       'reminders',
       jsonEncode(_reminders.map((e) => e.toJson()).toList()),
     );
+  }
+
+  Future<void> _startNewChat() async {
+    await _voice.stop();
+    setState(() {
+      _messages = [];
+      _streamingText = '';
+      _selectedImage = null;
+      _pendingReminder = null;
+      _pendingPhoneAction = null;
+      _hudOverrideStatus = 'New chat ready';
+      _activeTab = 0;
+    });
+    await _saveChat();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Started a fresh Jarvis conversation.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _switchProviderAndModel(AiProvider p, [String? model]) async {
+    await _store.save('provider', p.name);
+    final chosenModel =
+        (model != null && model.trim().isNotEmpty)
+            ? model.trim()
+            : await _store.readProviderModel(p);
+    if (model != null && model.trim().isNotEmpty) {
+      await _store.save('model_${p.name}', chosenModel);
+    }
+    if (!mounted) return;
+    setState(() {
+      _provider = p;
+      _activeModel = chosenModel;
+      _hudOverrideStatus = null;
+    });
   }
 
   Future<void> _addAndScheduleReminder(ReminderItem item) async {
@@ -232,21 +281,21 @@ class _HomeScreenState extends State<HomeScreen> {
       await _speech.stop();
       setState(() {
         _listening = false;
-        _statusBanner = '${_provider.label} • READY';
+        _hudOverrideStatus = null;
       });
       return;
     }
     await _voice.stop();
     final available = await _speech.initialize();
     if (!available) {
-      setState(() => _statusBanner = 'SPEECH RECOGNITION UNAVAILABLE');
+      setState(() => _hudOverrideStatus = 'Speech mic unavailable');
       return;
     }
     setState(() {
       _listening = true;
-      _statusBanner = _wakeWordEnabled
-          ? 'LISTENING (SAY "JARVIS ...")'
-          : 'LISTENING...';
+      _hudOverrideStatus = _wakeWordEnabled
+          ? 'Say Jarvis before command'
+          : 'Listening for your voice';
     });
     await _speech.listen(
       localeId: _speechLang,
@@ -257,7 +306,7 @@ class _HomeScreenState extends State<HomeScreen> {
           setState(() => _listening = false);
           if (_wakeWordEnabled && !VoiceService.containsWakeWord(words)) {
             setState(() {
-              _statusBanner = 'WAKE-WORD NEEDED ("Jarvis ...")';
+              _hudOverrideStatus = 'Say Jarvis wake-word first';
             });
             return;
           }
@@ -283,7 +332,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final bytes = await xfile.readAsBytes();
     setState(() {
       _selectedImage = bytes;
-      _statusBanner = 'IMAGE READY (${(bytes.length / 1024).round()} KB)';
+      _hudOverrideStatus = 'Image attached and ready';
     });
   }
 
@@ -321,6 +370,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
       _pendingPhoneAction = null;
+      _hudOverrideStatus = null;
     });
     await _saveChat();
     if (_autoSpeak) await _speak(msg);
@@ -329,6 +379,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _send([String? overridePrompt]) async {
     final raw = (overridePrompt ?? _input.text).trim();
     if ((raw.isEmpty && _selectedImage == null) || _busy) return;
+    if (_activeTab != 0) {
+      setState(() => _activeTab = 0);
+    }
     final prompt = raw.isEmpty ? 'இந்த படத்தைப் பார்த்து விளக்கவும்.' : raw;
     final img = _selectedImage;
     setState(() {
@@ -360,8 +413,10 @@ class _HomeScreenState extends State<HomeScreen> {
           } else {
             _pendingPhoneAction = phoneAction;
           }
+          _hudOverrideStatus = null;
         });
         await _saveChat();
+        _scrollToBottom();
         return;
       }
 
@@ -377,8 +432,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           );
           _pendingReminder = parsedRem;
+          _hudOverrideStatus = null;
         });
         await _saveChat();
+        _scrollToBottom();
         return;
       }
     }
@@ -399,7 +456,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       _busy = true;
       _streamingText = '';
-      _statusBanner = '${_provider.label} • THINKING...';
+      _hudOverrideStatus = 'Thinking via ${_shortProviderName(_provider)}';
     });
     await _saveChat();
     _scrollToBottom();
@@ -423,7 +480,15 @@ class _HomeScreenState extends State<HomeScreen> {
         customBaseUrl: base,
         enableGeminiAutoFallback: _geminiAutoFallback,
         onStatus: (st) {
-          if (mounted) setState(() => _statusBanner = st);
+          if (mounted) {
+            setState(() {
+              _hudOverrideStatus = JarvisVoiceOrbHud.formatShortStatus(
+                state: RobotState.thinking,
+                providerShortName: _shortProviderName(_provider),
+                customBanner: st,
+              );
+            });
+          }
         },
         onPartial: (partial) {
           if (mounted) setState(() => _streamingText = partial);
@@ -472,7 +537,8 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         _streamingText = '';
         _busy = false;
-        _statusBanner = '${_provider.label} • ${_mode.shortTag}';
+        _activeModel = model;
+        _hudOverrideStatus = null;
       });
       await _saveChat();
       _scrollToBottom();
@@ -496,7 +562,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         _streamingText = '';
         _busy = false;
-        _statusBanner = 'ERROR • CHECK SETTINGS';
+        _hudOverrideStatus = 'Check AI key settings';
       });
       await _saveChat();
     }
@@ -521,11 +587,29 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_pendingReminder != null || _pendingPhoneAction != null) {
       return RobotState.waitingApproval;
     }
-    if (_statusBanner.startsWith('ERROR')) return RobotState.error;
+    if (_hudOverrideStatus == 'Check AI key settings') return RobotState.error;
     return RobotState.idle;
   }
 
-  void _openSettings() {
+  static String _shortProviderName(AiProvider p) => switch (p) {
+        AiProvider.openRouter => 'OpenRouter',
+        AiProvider.gemini => 'Gemini',
+        AiProvider.groq => 'Groq',
+        AiProvider.openAi => 'OpenAI',
+        AiProvider.anthropic => 'Claude',
+        AiProvider.ollama => 'Ollama',
+        AiProvider.custom => 'Custom AI',
+      };
+
+  static String _compactModelName(String model) {
+    final trimmed = model.trim();
+    if (trimmed.isEmpty) return 'default';
+    final slashIdx = trimmed.lastIndexOf('/');
+    final base = slashIdx >= 0 ? trimmed.substring(slashIdx + 1) : trimmed;
+    return base.replaceAll(':free', '');
+  }
+
+  void _openSettingsScreen() {
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -543,49 +627,355 @@ class _HomeScreenState extends State<HomeScreen> {
           speechLang: _speechLang,
           ttsSpeed: _ttsSpeed,
           ttsPitch: _ttsPitch,
-          onTestVoice: (spd, ptc, lang, useEl, elKey, elVoice) {
-            _speak(
-              'வணக்கம் Boss! I am Kettvan Jarvis, online and ready.',
-              speed: spd,
-              pitch: ptc,
-              overrideElevenLabs: useEl,
-              overrideElKey: elKey,
-              overrideElVoiceId: elVoice,
-            );
-          },
-          onSaved: ({
-            required provider,
-            required uiLanguage,
-            required assistantLanguage,
-            required animationMode,
-            required glitterEnabled,
-            required useVectorRobot,
-            required autoSpeak,
-            required wakeWordEnabled,
-            required useElevenLabs,
-            required geminiAutoFallback,
-            required speechLang,
-            required ttsSpeed,
-            required ttsPitch,
-          }) async {
-            setState(() {
-              _provider = provider;
-              _uiLang = uiLanguage;
-              _assistantLang = assistantLanguage;
-              _animMode = animationMode;
-              _glitterEnabled = glitterEnabled;
-              _useVectorRobot = useVectorRobot;
-              _autoSpeak = autoSpeak;
-              _wakeWordEnabled = wakeWordEnabled;
-              _useElevenLabs = useElevenLabs;
-              _geminiAutoFallback = geminiAutoFallback;
-              _speechLang = speechLang;
-              _ttsSpeed = ttsSpeed;
-              _ttsPitch = ttsPitch;
-              _statusBanner = '${_provider.label} • ${_mode.shortTag}';
-            });
-            await _saveSettingsPrefs();
-          },
+          onTestVoice: _handleTestVoice,
+          onSaved: _handleSettingsSaved,
+        ),
+      ),
+    );
+  }
+
+  void _handleTestVoice(
+    double spd,
+    double ptc,
+    AssistantLanguage lang,
+    bool useEl,
+    String elKey,
+    String elVoice,
+  ) {
+    _speak(
+      'வணக்கம் Boss! I am Kettvan Jarvis, online and ready.',
+      speed: spd,
+      pitch: ptc,
+      overrideElevenLabs: useEl,
+      overrideElKey: elKey,
+      overrideElVoiceId: elVoice,
+    );
+  }
+
+  Future<void> _handleSettingsSaved({
+    required AiProvider provider,
+    required AppUiLanguage uiLanguage,
+    required AssistantLanguage assistantLanguage,
+    required AnimationMode animationMode,
+    required bool glitterEnabled,
+    required bool useVectorRobot,
+    required bool autoSpeak,
+    required bool wakeWordEnabled,
+    required bool useElevenLabs,
+    required bool geminiAutoFallback,
+    required String speechLang,
+    required double ttsSpeed,
+    required double ttsPitch,
+  }) async {
+    final updatedModel = await _store.readProviderModel(provider);
+    if (!mounted) return;
+    setState(() {
+      _provider = provider;
+      _activeModel = updatedModel;
+      _uiLang = uiLanguage;
+      _assistantLang = assistantLanguage;
+      _animMode = animationMode;
+      _glitterEnabled = glitterEnabled;
+      _useVectorRobot = useVectorRobot;
+      _autoSpeak = autoSpeak;
+      _wakeWordEnabled = wakeWordEnabled;
+      _useElevenLabs = useElevenLabs;
+      _geminiAutoFallback = geminiAutoFallback;
+      _speechLang = speechLang;
+      _ttsSpeed = ttsSpeed;
+      _ttsPitch = ttsPitch;
+      _hudOverrideStatus = null;
+    });
+    await _saveSettingsPrefs();
+  }
+
+  void _openProviderModelSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return AntiGemBottomSheetShell(
+            title: 'AI Brain & Model',
+            subtitle: 'Switch provider or pick a model preset',
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.68,
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: AiProvider.values.map((p) {
+                      final active = _provider == p;
+                      return AntiGemPill(
+                        leading: AntiGemStatusDot(
+                          color: active
+                              ? BossColors.amberGlow
+                              : BossColors.blueCore,
+                        ),
+                        label: _shortProviderName(p),
+                        active: active,
+                        accentColor: BossColors.amberGlow,
+                        onTap: () async {
+                          await _switchProviderAndModel(p);
+                          setSheetState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Suggested Models (${_provider.label})',
+                    style: const TextStyle(
+                      color: BossColors.textMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ..._provider.suggestedModels.map((m) {
+                    final selected = _activeModel == m;
+                    return AntiGemGlassCard(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      borderRadius: 14,
+                      borderColor: selected
+                          ? BossColors.amberGlow.withValues(alpha: 0.65)
+                          : BossColors.borderCrisp,
+                      onTap: () async {
+                        await _switchProviderAndModel(_provider, m);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      child: Row(
+                        children: [
+                          Icon(
+                            selected
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            size: 18,
+                            color: selected
+                                ? BossColors.amberGlow
+                                : BossColors.textMuted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              m,
+                              style: const TextStyle(
+                                color: BossColors.textPrimary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      setState(() => _activeTab = 4);
+                    },
+                    icon: const Icon(Icons.vpn_key_outlined, size: 17),
+                    label: const Text('Configure API Keys & Custom Model'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openModeSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => AntiGemBottomSheetShell(
+        title: 'OpenJarvis Modes',
+        subtitle: 'Select an agent preset or run its starter prompt',
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: OpenJarvisMode.values.map((m) {
+              final selected = _mode == m;
+              return AntiGemGlassCard(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                borderRadius: 16,
+                borderColor: selected
+                    ? BossColors.amberGlow.withValues(alpha: 0.65)
+                    : BossColors.borderCrisp,
+                onTap: () {
+                  setState(() {
+                    _mode = m;
+                    _hudOverrideStatus = null;
+                  });
+                  Navigator.pop(ctx);
+                },
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              AntiGemStatusDot(
+                                color: selected
+                                    ? BossColors.amberGlow
+                                    : BossColors.blueCore,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                m.label,
+                                style: const TextStyle(
+                                  color: BossColors.textPrimary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            m.description,
+                            style: const TextStyle(
+                              color: BossColors.textMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Run Starter Prompt',
+                      icon: const Icon(
+                        Icons.play_circle_fill,
+                        color: BossColors.amberGlow,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _mode = m;
+                          _hudOverrideStatus = null;
+                        });
+                        Navigator.pop(ctx);
+                        _send(m.starterPrompt);
+                      },
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openAttachmentSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => AntiGemBottomSheetShell(
+        title: 'Attachments & Quick Actions',
+        subtitle: 'Add media or insert a learned Jarvis skill',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: AntiGemGlassCard(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _pickImage(ImageSource.gallery);
+                    },
+                    child: const Column(
+                      children: [
+                        Icon(Icons.photo_library_outlined,
+                            color: BossColors.blueCore, size: 24),
+                        SizedBox(height: 6),
+                        Text('Gallery', style: TextStyle(fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AntiGemGlassCard(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _pickImage(ImageSource.camera);
+                    },
+                    child: const Column(
+                      children: [
+                        Icon(Icons.camera_alt_outlined,
+                            color: BossColors.amberGlow, size: 24),
+                        SizedBox(height: 6),
+                        Text('Camera', style: TextStyle(fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_skills.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Insert Skill (${_skills.length})',
+                  style: const TextStyle(
+                    color: BossColors.textMuted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _skills
+                      .take(6)
+                      .map(
+                        (sk) => Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: AntiGemPill(
+                            leading: const Icon(
+                              Icons.auto_awesome,
+                              size: 13,
+                              color: BossColors.amberGlow,
+                            ),
+                            label: sk.name,
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _input.text =
+                                  'Use skill "${sk.name}": ${sk.description}';
+                            },
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -624,135 +1014,423 @@ class _HomeScreenState extends State<HomeScreen> {
     final isWide = MediaQuery.sizeOf(context).width >= 780;
 
     return Scaffold(
+      backgroundColor: BossColors.bgCanvas,
       drawer: _buildDrawer(s),
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'BOSS AI • KETTVAN',
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
-            ),
-            Text(
-              _statusBanner,
-              style: const TextStyle(fontSize: 10.5, color: BossColors.amberGlow),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: _wakeWordEnabled ? 'Wake-word "Jarvis" ON' : 'Wake-word OFF',
-            icon: Icon(
-              _wakeWordEnabled ? Icons.record_voice_over : Icons.voice_over_off,
-              color: _wakeWordEnabled ? BossColors.blueCore : BossColors.textMuted,
-            ),
-            onPressed: () {
-              setState(() => _wakeWordEnabled = !_wakeWordEnabled);
-              _saveSettingsPrefs();
-            },
-          ),
-          IconButton(
-            tooltip: _autoSpeak ? 'Voice Reply ON' : 'Voice Reply Muted',
-            icon: Icon(
-              _autoSpeak ? Icons.volume_up : Icons.volume_off,
-              color: _autoSpeak ? BossColors.amberGlow : BossColors.textMuted,
-            ),
-            onPressed: () {
-              setState(() => _autoSpeak = !_autoSpeak);
-              _saveSettingsPrefs();
-            },
-          ),
-          IconButton(
-            tooltip: s.navSettings,
-            icon: const Icon(Icons.settings, color: BossColors.blueBright),
-            onPressed: _openSettings,
-          ),
-        ],
-      ),
       body: Stack(
         children: [
           GlitterOverlay(
             enabled: _glitterEnabled,
             animationMode: _animMode,
-            particleCount: 24,
-            intensity: 0.45,
+            particleCount: 20,
+            intensity: 0.36,
           ),
-          isWide
-              ? Row(
+          Column(
+            children: [
+              _buildCompactTopBar(),
+              Expanded(
+                child: IndexedStack(
+                  index: _activeTab,
                   children: [
-                    SizedBox(
-                      width: 340,
-                      child: _buildCorePanel(isWide: true),
+                    isWide
+                        ? Row(
+                            children: [
+                              SizedBox(
+                                width: 330,
+                                child: SingleChildScrollView(
+                                  child: _buildVoiceOrbHud(isWide: true),
+                                ),
+                              ),
+                              const VerticalDivider(
+                                width: 1,
+                                color: BossColors.borderSubtle,
+                              ),
+                              Expanded(child: _buildChatColumn(s)),
+                            ],
+                          )
+                        : Column(
+                            children: [
+                              _buildVoiceOrbHud(isWide: false),
+                              Expanded(child: _buildChatColumn(s)),
+                            ],
+                          ),
+                    MemorySkillsScreen(
+                      service: _memoryService,
+                      embedded: true,
+                      showOpenJarvisModes: true,
+                      activeMode: _mode,
+                      onSelectMode: (m) => setState(() {
+                        _mode = m;
+                        _hudOverrideStatus = null;
+                      }),
+                      onRunModeStarter: (m) {
+                        setState(() {
+                          _mode = m;
+                          _activeTab = 0;
+                        });
+                        _send(m.starterPrompt);
+                      },
+                      onSwitchToChat: () => setState(() => _activeTab = 0),
+                      onRunPromptInChat: (prompt) => _send(prompt),
                     ),
-                    const VerticalDivider(
-                      width: 1,
-                      color: BossColors.borderSubtle,
+                    VideoEditorScreen(
+                      memorySkillService: _memoryService,
+                      embedded: true,
+                      onSwitchToChat: () => setState(() => _activeTab = 0),
+                      onAskAiInChat: (prompt) => _send(prompt),
                     ),
-                    Expanded(child: _buildChatColumn(s)),
-                  ],
-                )
-              : Column(
-                  children: [
-                    _buildCorePanel(isWide: false),
-                    Expanded(child: _buildChatColumn(s)),
+                    RemindersMonitorsScreen(
+                      reminders: _reminders,
+                      memorySkillService: _memoryService,
+                      embedded: true,
+                      onSwitchToChat: () => setState(() => _activeTab = 0),
+                      onAddReminder: _addAndScheduleReminder,
+                      onDeleteReminder: _deleteReminder,
+                      onQuickAutomationCommand: (cmd) => _send(cmd),
+                      onRunMonitorInChat: (prompt) {
+                        setState(() => _mode = OpenJarvisMode.scheduledMonitor);
+                        _send(prompt);
+                      },
+                    ),
+                    SettingsScreen(
+                      initialProvider: _provider,
+                      uiLanguage: _uiLang,
+                      assistantLanguage: _assistantLang,
+                      animationMode: _animMode,
+                      glitterEnabled: _glitterEnabled,
+                      useVectorRobot: _useVectorRobot,
+                      autoSpeak: _autoSpeak,
+                      wakeWordEnabled: _wakeWordEnabled,
+                      useElevenLabs: _useElevenLabs,
+                      geminiAutoFallback: _geminiAutoFallback,
+                      speechLang: _speechLang,
+                      ttsSpeed: _ttsSpeed,
+                      ttsPitch: _ttsPitch,
+                      embedded: true,
+                      onSavedDone: () => setState(() => _activeTab = 0),
+                      onTestVoice: _handleTestVoice,
+                      onSaved: _handleSettingsSaved,
+                    ),
                   ],
                 ),
+              ),
+              _buildBottomQuickSwitchRail(),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCompactTopBar() {
+    final providerText =
+        '${_shortProviderName(_provider)} • ${_compactModelName(_activeModel)}';
+    return Container(
+      decoration: BoxDecoration(
+        color: BossColors.bgCanvas.withValues(alpha: 0.94),
+        border: const Border(
+          bottom: BorderSide(color: BossColors.borderSubtle, width: 1),
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 54,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                Builder(
+                  builder: (ctx) => IconButton(
+                    tooltip: 'Open Menu',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.menu_rounded,
+                      color: BossColors.textPrimary,
+                      size: 22,
+                    ),
+                    onPressed: () => Scaffold.of(ctx).openDrawer(),
+                  ),
+                ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(7),
+                  child: Image.asset(
+                    'assets/images/kettvan_logo.png',
+                    width: 24,
+                    height: 24,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        AntiGemPill(
+                          key: const ValueKey('top_provider_pill'),
+                          leading: const AntiGemStatusDot(
+                            color: BossColors.blueCore,
+                            size: 6.5,
+                          ),
+                          label: providerText,
+                          trailing: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 15,
+                            color: BossColors.textMuted,
+                          ),
+                          maxWidth: 185,
+                          onTap: _openProviderModelSheet,
+                        ),
+                        const SizedBox(width: 6),
+                        AntiGemPill(
+                          key: const ValueKey('top_mode_pill'),
+                          leading: const Icon(
+                            Icons.auto_awesome,
+                            size: 13,
+                            color: BossColors.amberGlow,
+                          ),
+                          label: _mode.shortTag,
+                          active: _mode != OpenJarvisMode.chatSimple,
+                          accentColor: BossColors.amberGlow,
+                          trailing: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 15,
+                            color: BossColors.textMuted,
+                          ),
+                          maxWidth: 130,
+                          onTap: _openModeSheet,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                AntiGemPill(
+                  key: const ValueKey('top_new_chat_btn'),
+                  leading: const Icon(
+                    Icons.edit_square,
+                    size: 14,
+                    color: BossColors.amberGlow,
+                  ),
+                  label: 'New',
+                  accentColor: BossColors.amberGlow,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  maxWidth: 80,
+                  onTap: _startNewChat,
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVoiceOrbHud({required bool isWide}) {
+    final shortStatus = JarvisVoiceOrbHud.formatShortStatus(
+      state: _robotState,
+      providerShortName: _shortProviderName(_provider),
+      wakeWordEnabled: _wakeWordEnabled,
+      hasImage: _selectedImage != null,
+      customBanner: _hudOverrideStatus,
+    );
+    final subtitle =
+        '${_shortProviderName(_provider)} • ${_mode.label} • ${_wakeWordEnabled ? 'Wake ON' : 'Mic Direct'}';
+
+    return JarvisVoiceOrbHud(
+      robotState: _robotState,
+      statusText: shortStatus,
+      subtitleText: subtitle,
+      animationMode: _animMode,
+      glitterEnabled: _glitterEnabled,
+      useVectorRobot: _useVectorRobot,
+      fullBody: _fullBodyInChat,
+      rawMode: _rawMode,
+      wakeWordEnabled: _wakeWordEnabled,
+      autoSpeak: _autoSpeak,
+      busy: _busy,
+      activeMode: _mode,
+      expanded: _orbExpanded,
+      isWide: isWide,
+      onToggleExpanded: () => setState(() => _orbExpanded = !_orbExpanded),
+      onOrbTap: _toggleVoiceInput,
+      onToggleWakeWord: () {
+        setState(() => _wakeWordEnabled = !_wakeWordEnabled);
+        _saveSettingsPrefs();
+      },
+      onToggleAutoSpeak: () {
+        setState(() => _autoSpeak = !_autoSpeak);
+        _saveSettingsPrefs();
+      },
+      onToggleFullBody: () =>
+          setState(() => _fullBodyInChat = !_fullBodyInChat),
+      onToggleRawMode: () => setState(() => _rawMode = !_rawMode),
+      onSelectMode: (m) => setState(() {
+        _mode = m;
+        _hudOverrideStatus = null;
+      }),
+      onRunModeStarter: () => _send(_mode.starterPrompt),
+    );
+  }
+
+  Widget _buildBottomQuickSwitchRail() {
+    const items = [
+      (0, 'Chat', Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded),
+      (1, 'OpenJarvis', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded),
+      (2, 'Video Studio', Icons.movie_creation_outlined, Icons.movie_creation_rounded),
+      (3, 'Automation', Icons.bolt_outlined, Icons.bolt_rounded),
+      (4, 'Settings', Icons.settings_outlined, Icons.settings_rounded),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: BossColors.bgCanvas.withValues(alpha: 0.96),
+        border: const Border(
+          top: BorderSide(color: BossColors.borderSubtle, width: 1),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 60,
+          child: Row(
+            children: items.map((item) {
+              final active = _activeTab == item.$1;
+              return Expanded(
+                child: InkWell(
+                  key: ValueKey('rail_tab_${item.$1}'),
+                  onTap: () => setState(() => _activeTab = item.$1),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 5,
+                    ),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? BossColors.amberGlow.withValues(alpha: 0.14)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: active
+                              ? BossColors.amberGlow.withValues(alpha: 0.45)
+                              : Colors.transparent,
+                          width: 1,
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            active ? item.$4 : item.$3,
+                            size: 19,
+                            color: active
+                                ? BossColors.amberGlow
+                                : BossColors.textMuted,
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              item.$2,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: active
+                                    ? FontWeight.bold
+                                    : FontWeight.w500,
+                                color: active
+                                    ? BossColors.textPrimary
+                                    : BossColors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildDrawer(BossStrings s) {
     return Drawer(
-      backgroundColor: BossColors.bgDrawer,
+      backgroundColor: BossColors.bgCanvas,
       child: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
           children: [
-            ListTile(
-              leading: Image.asset('assets/images/kettvan_logo.png', width: 38),
-              title: const Text(
-                'KETTVAN JARVIS',
-                style: TextStyle(
-                  color: BossColors.amberGlow,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              subtitle: Text(
-                '${_provider.label} • ${_mode.presetId}',
-                style: const TextStyle(fontSize: 11, color: BossColors.textMuted),
-              ),
-            ),
-            const Divider(color: BossColors.borderSubtle),
-            ListTile(
-              leading: const Icon(Icons.hub, color: BossColors.blueCore),
-              title: Text(s.navChat),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: const Icon(Icons.movie_creation, color: BossColors.amberGlow),
-              title: Text(s.navVideoStudio),
-              subtitle: const Text('8-Stage Pipeline (PDF 4)', style: TextStyle(fontSize: 11)),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => VideoEditorScreen(
-                      memorySkillService: _memoryService,
-                      onAskAiInChat: (prompt) => _send(prompt),
+            AntiGemGlassCard(
+              borderRadius: 18,
+              borderColor: BossColors.amberGlow.withValues(alpha: 0.35),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.asset(
+                      'assets/images/kettvan_logo.png',
+                      width: 40,
+                      height: 40,
                     ),
                   ),
-                );
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'KETTVAN JARVIS',
+                          style: TextStyle(
+                            color: BossColors.amberGlow,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14.5,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_provider.label} • ${_mode.presetId}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: BossColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _drawerNavTile(
+              icon: Icons.hub,
+              color: BossColors.blueCore,
+              title: s.navChat,
+              selected: _activeTab == 0,
+              onTap: () {
+                Navigator.pop(context);
+                setState(() => _activeTab = 0);
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.psychology, color: BossColors.blueCore),
-              title: Text(s.navMemorySkills),
-              subtitle: Text(
-                '${_memory.facts.length} facts • ${_skills.length} skills',
-                style: const TextStyle(fontSize: 11),
-              ),
+            _drawerNavTile(
+              icon: Icons.psychology,
+              color: BossColors.blueCore,
+              title: s.navMemorySkills,
+              subtitle:
+                  '${_memory.facts.length} facts • ${_skills.length} skills',
+              selected: _activeTab == 1,
               onTap: () {
                 Navigator.pop(context);
                 Navigator.push(
@@ -766,13 +1444,31 @@ class _HomeScreenState extends State<HomeScreen> {
                 ).then((_) => _loadPrefs());
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.alarm, color: BossColors.amberGlow),
-              title: Text(s.navReminders),
-              subtitle: Text(
-                '${_reminders.length} reminders',
-                style: const TextStyle(fontSize: 11),
-              ),
+            _drawerNavTile(
+              icon: Icons.movie_creation,
+              color: BossColors.amberGlow,
+              title: s.navVideoStudio,
+              subtitle: '8-Stage Pipeline (PDF 4)',
+              selected: _activeTab == 2,
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => VideoEditorScreen(
+                      memorySkillService: _memoryService,
+                      onAskAiInChat: (prompt) => _send(prompt),
+                    ),
+                  ),
+                );
+              },
+            ),
+            _drawerNavTile(
+              icon: Icons.alarm,
+              color: BossColors.amberGlow,
+              title: s.navReminders,
+              subtitle: '${_reminders.length} reminders',
+              selected: _activeTab == 3,
               onTap: () {
                 Navigator.pop(context);
                 Navigator.push(
@@ -792,13 +1488,70 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.settings, color: BossColors.blueBright),
-              title: Text(s.navSettings),
+            _drawerNavTile(
+              icon: Icons.settings,
+              color: BossColors.blueBright,
+              title: s.navSettings,
+              selected: _activeTab == 4,
               onTap: () {
                 Navigator.pop(context);
-                _openSettings();
+                _openSettingsScreen();
               },
+            ),
+            const Divider(height: 24),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'UI Language',
+                    style: TextStyle(
+                      color: BossColors.textMuted,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: AppUiLanguage.values
+                        .map(
+                          (l) => AntiGemPill(
+                            label: l.label,
+                            active: _uiLang == l,
+                            accentColor: BossColors.amberGlow,
+                            onTap: () => setState(() => _uiLang = l),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              title: const Text('Raw Monospace Output', style: TextStyle(fontSize: 13)),
+              value: _rawMode,
+              onChanged: (v) => setState(() => _rawMode = v),
+            ),
+            SwitchListTile(
+              title: const Text('Vector Armor Core', style: TextStyle(fontSize: 13)),
+              value: _useVectorRobot,
+              onChanged: (v) {
+                setState(() => _useVectorRobot = v);
+                _saveSettingsPrefs();
+              },
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                _startNewChat();
+              },
+              icon: const Icon(Icons.edit_square, color: BossColors.amberGlow, size: 17),
+              label: const Text('New Chat Session'),
             ),
           ],
         ),
@@ -806,91 +1559,47 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildCorePanel({required bool isWide}) {
+  Widget _drawerNavTile({
+    required IconData icon,
+    required Color color,
+    required String title,
+    String? subtitle,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: isWide ? 18 : 6,
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: selected
+            ? BossColors.surfaceGlass
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: selected ? BossColors.borderCrisp : Colors.transparent,
+          width: 1,
+        ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              TextButton(
-                onPressed: () =>
-                    setState(() => _fullBodyInChat = !_fullBodyInChat),
-                child: Text(
-                  _useVectorRobot
-                      ? (_fullBodyInChat ? 'Compact' : 'Expand')
-                      : (_fullBodyInChat ? 'Torso' : 'Full Body'),
-                  style: const TextStyle(fontSize: 11, color: BossColors.blueBright),
+      child: ListTile(
+        dense: true,
+        leading: Icon(icon, color: color, size: 21),
+        title: Text(
+          title,
+          style: const TextStyle(
+            color: BossColors.textPrimary,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle,
+                style: const TextStyle(
+                  color: BossColors.textMuted,
+                  fontSize: 11,
                 ),
               ),
-              KettvanArmorRobot(
-                state: _robotState,
-                animationMode: _animMode,
-                glitterEnabled: _glitterEnabled,
-                useVectorRobot: _useVectorRobot,
-                fullBody: _fullBodyInChat,
-                size: isWide ? 220 : (_fullBodyInChat ? 176 : 132),
-                onTap: _toggleVoiceInput,
-              ),
-              TextButton(
-                onPressed: () => setState(() => _rawMode = !_rawMode),
-                child: Text(
-                  _rawMode ? 'Raw' : 'Clean',
-                  style: const TextStyle(fontSize: 11, color: BossColors.amberBright),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: OpenJarvisMode.values.map((m) {
-                final selected = _mode == m;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: ChoiceChip(
-                    label: Text(
-                      m.label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight:
-                            selected ? FontWeight.bold : FontWeight.normal,
-                        color: selected
-                            ? BossColors.amberBright
-                            : BossColors.textMuted,
-                      ),
-                    ),
-                    selected: selected,
-                    onSelected: (_) => setState(() {
-                      _mode = m;
-                      _statusBanner = '${_provider.label} • ${m.shortTag}';
-                    }),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          if (isWide) ...[
-            const SizedBox(height: 12),
-            Text(
-              _mode.description,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: BossColors.textMuted, fontSize: 12),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : () => _send(_mode.starterPrompt),
-              icon: const Icon(Icons.play_arrow, color: BossColors.amberGlow),
-              label: Text('Run ${_mode.label}'),
-            ),
-          ],
-        ],
+        onTap: onTap,
       ),
     );
   }
@@ -899,156 +1608,235 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       children: [
         if (_pendingReminder != null)
-          Card(
-            color: BossColors.cardElevated,
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: ListTile(
-              leading: const Icon(Icons.alarm, color: BossColors.amberGlow),
-              title: Text('Confirm Reminder: ${_pendingReminder!.title}'),
-              subtitle: Text('${_pendingReminder!.at.toLocal()}'),
-              trailing: Wrap(
-                spacing: 6,
-                children: [
-                  TextButton(
-                    onPressed: () => setState(() => _pendingReminder = null),
-                    child: const Text('Cancel'),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: BossColors.amberGlow,
-                      foregroundColor: BossColors.bgDark,
-                    ),
-                    onPressed: () async {
-                      final r = _pendingReminder!;
-                      setState(() => _pendingReminder = null);
-                      await _addAndScheduleReminder(
-                        ReminderItem(
-                          id: r.at.millisecondsSinceEpoch ~/ 1000,
-                          title: r.title,
-                          at: r.at,
+          AntiGemGlassCard(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            borderColor: BossColors.amberGlow.withValues(alpha: 0.55),
+            glowColor: BossColors.amberGlow,
+            child: Row(
+              children: [
+                const Icon(Icons.alarm, color: BossColors.amberGlow),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Confirm Reminder: ${_pendingReminder!.title}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
                         ),
-                      );
-                    },
-                    child: const Text('Confirm'),
+                      ),
+                      Text(
+                        '${_pendingReminder!.at.toLocal()}',
+                        style: const TextStyle(
+                          color: BossColors.textMuted,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _pendingReminder = null),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: BossColors.amberGlow,
+                    foregroundColor: BossColors.bgDark,
+                  ),
+                  onPressed: () async {
+                    final r = _pendingReminder!;
+                    setState(() => _pendingReminder = null);
+                    await _addAndScheduleReminder(
+                      ReminderItem(
+                        id: r.at.millisecondsSinceEpoch ~/ 1000,
+                        title: r.title,
+                        at: r.at,
+                      ),
+                    );
+                  },
+                  child: const Text('Confirm'),
+                ),
+              ],
             ),
           ),
         if (_pendingPhoneAction != null)
-          Card(
-            color: BossColors.cardElevated,
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: ListTile(
-              leading: const Icon(Icons.phone_android, color: BossColors.blueCore),
-              title: Text(_pendingPhoneAction!.describe()),
-              trailing: Wrap(
-                spacing: 6,
-                children: [
-                  TextButton(
-                    onPressed: () => setState(() => _pendingPhoneAction = null),
-                    child: const Text('Cancel'),
+          AntiGemGlassCard(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            borderColor: BossColors.blueCore.withValues(alpha: 0.55),
+            glowColor: BossColors.blueCore,
+            child: Row(
+              children: [
+                const Icon(Icons.phone_android, color: BossColors.blueCore),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _pendingPhoneAction!.describe(),
+                    style: const TextStyle(fontSize: 13),
                   ),
-                  FilledButton(
-                    onPressed: () => _executePhoneAction(_pendingPhoneAction!),
-                    child: const Text('Open'),
-                  ),
-                ],
-              ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _pendingPhoneAction = null),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => _executePhoneAction(_pendingPhoneAction!),
+                  child: const Text('Open'),
+                ),
+              ],
             ),
           ),
         Expanded(
           child: _messages.isEmpty && _streamingText.isEmpty
               ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          s.readyHeadline,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: BossColors.amberGlow,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.1,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(18),
+                    child: AntiGemGlassCard(
+                      borderRadius: 22,
+                      padding: const EdgeInsets.all(20),
+                      borderColor: BossColors.borderCrisp,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.asset(
+                              'assets/images/kettvan_logo.png',
+                              width: 48,
+                              height: 48,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          s.readySubtitle,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: BossColors.textMuted,
-                            fontSize: 12.5,
+                          const SizedBox(height: 12),
+                          Text(
+                            s.readyHeadline,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: BossColors.amberGlow,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.9,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 14),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            ActionChip(
-                              avatar: const Icon(Icons.wb_sunny, size: 16, color: BossColors.amberGlow),
-                              label: const Text('Morning Briefing'),
-                              onPressed: () {
-                                setState(() => _mode = OpenJarvisMode.morningBriefing);
-                                _send(OpenJarvisMode.morningBriefing.starterPrompt);
-                              },
+                          const SizedBox(height: 8),
+                          Text(
+                            s.readySubtitle,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: BossColors.textMuted,
+                              fontSize: 12.5,
+                              height: 1.45,
                             ),
-                            ActionChip(
-                              avatar: const Icon(Icons.travel_explore, size: 16, color: BossColors.blueCore),
-                              label: const Text('Deep Research'),
-                              onPressed: () {
-                                setState(() => _mode = OpenJarvisMode.deepResearch);
-                                _send(OpenJarvisMode.deepResearch.starterPrompt);
-                              },
-                            ),
-                            ActionChip(
-                              avatar: const Icon(Icons.movie_edit, size: 16, color: BossColors.amberGlow),
-                              label: const Text('8-Stage Video Studio'),
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => VideoEditorScreen(
-                                      memorySkillService: _memoryService,
-                                      onAskAiInChat: (p) => _send(p),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                          const SizedBox(height: 16),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              AntiGemPill(
+                                leading: const Icon(
+                                  Icons.wb_sunny,
+                                  size: 14,
+                                  color: BossColors.amberGlow,
+                                ),
+                                label: 'Morning Briefing',
+                                onTap: () {
+                                  setState(() =>
+                                      _mode = OpenJarvisMode.morningBriefing);
+                                  _send(OpenJarvisMode
+                                      .morningBriefing.starterPrompt);
+                                },
+                              ),
+                              AntiGemPill(
+                                leading: const Icon(
+                                  Icons.travel_explore,
+                                  size: 14,
+                                  color: BossColors.blueCore,
+                                ),
+                                label: 'Deep Research',
+                                onTap: () {
+                                  setState(
+                                      () => _mode = OpenJarvisMode.deepResearch);
+                                  _send(OpenJarvisMode
+                                      .deepResearch.starterPrompt);
+                                },
+                              ),
+                              AntiGemPill(
+                                leading: const Icon(
+                                  Icons.movie_edit,
+                                  size: 14,
+                                  color: BossColors.amberGlow,
+                                ),
+                                label: '8-Stage Video Studio',
+                                onTap: () => setState(() => _activeTab = 2),
+                              ),
+                              AntiGemPill(
+                                leading: const Icon(
+                                  Icons.psychology,
+                                  size: 14,
+                                  color: BossColors.blueBright,
+                                ),
+                                label: 'Memory & Skills',
+                                onTap: () => setState(() => _activeTab = 1),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 )
               : ListView.builder(
                   controller: _scroll,
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
                   itemCount: _messages.length + (_busy ? 1 : 0),
                   itemBuilder: (_, idx) {
                     if (_busy && idx == _messages.length) {
                       return Align(
                         alignment: Alignment.centerLeft,
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: BossColors.cardDark,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: BossColors.amberGlow.withValues(alpha: 0.45),
-                            ),
-                          ),
-                          child: Text(
-                            _streamingText.isEmpty
-                                ? s.thinkingLabel
-                                : _streamingText,
+                        child: AntiGemGlassCard(
+                          margin: const EdgeInsets.only(bottom: 12, right: 32),
+                          padding: const EdgeInsets.all(14),
+                          borderRadius: 18,
+                          borderColor:
+                              BossColors.amberGlow.withValues(alpha: 0.55),
+                          glowColor: BossColors.amberGlow,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AntiGemStatusDot(
+                                      color: BossColors.amberGlow, size: 6.5),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'KETTVAN • STREAMING',
+                                    style: TextStyle(
+                                      color: BossColors.amberBright,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.bold,
+                                      letterSpacing: 0.7,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _streamingText.isEmpty
+                                    ? s.thinkingLabel
+                                    : _streamingText,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  height: 1.48,
+                                  color: BossColors.textPrimary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       );
@@ -1059,143 +1847,289 @@ class _HomeScreenState extends State<HomeScreen> {
                       alignment:
                           isUser ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        padding: const EdgeInsets.all(12),
-                        constraints: const BoxConstraints(maxWidth: 420),
-                        decoration: BoxDecoration(
-                          color: isUser
-                              ? BossColors.blueDeep.withValues(alpha: 0.35)
-                              : BossColors.cardDark,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isUser
-                                ? BossColors.blueCore.withValues(alpha: 0.45)
-                                : BossColors.borderSubtle,
-                          ),
+                        margin: EdgeInsets.only(
+                          bottom: 12,
+                          left: isUser ? 36 : 0,
+                          right: isUser ? 0 : 28,
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SelectableText(
-                              m.content,
-                              style: TextStyle(
-                                fontFamily: _rawMode ? 'monospace' : null,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                            if (m.citations.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: m.citations
-                                    .map(
-                                      (url) => ActionChip(
-                                        label: Text(
-                                          url,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            color: BossColors.blueBright,
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: AntiGemGlassCard(
+                          padding: const EdgeInsets.all(14),
+                          borderRadius: 18,
+                          surfaceColor: isUser
+                              ? const Color(0xFF13223D).withValues(alpha: 0.92)
+                              : BossColors.surfaceGlass.withValues(alpha: 0.92),
+                          borderColor: isUser
+                              ? BossColors.blueCore.withValues(alpha: 0.45)
+                              : BossColors.borderCrisp,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      AntiGemStatusDot(
+                                        color: isUser
+                                            ? BossColors.blueCore
+                                            : BossColors.amberGlow,
+                                        size: 6,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        isUser
+                                            ? 'BOSS'
+                                            : 'KETTVAN • ${m.modeId.toUpperCase()}',
+                                        style: TextStyle(
+                                          color: isUser
+                                              ? BossColors.blueBright
+                                              : BossColors.amberBright,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 0.6,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (!isUser)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () => _speak(m.content),
+                                          child: const Padding(
+                                            padding: EdgeInsets.all(4),
+                                            child: Icon(
+                                              Icons.volume_up_rounded,
+                                              size: 16,
+                                              color: BossColors.amberGlow,
+                                            ),
                                           ),
                                         ),
-                                        onPressed: () async {
-                                          final u = Uri.tryParse(url);
-                                          if (u != null && await canLaunchUrl(u)) {
-                                            await launchUrl(
-                                              u,
-                                              mode: LaunchMode.externalApplication,
+                                        const SizedBox(width: 4),
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () {
+                                            Clipboard.setData(
+                                              ClipboardData(text: m.content),
                                             );
-                                          }
-                                        },
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                            ],
-                            if (!isUser)
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    iconSize: 16,
-                                    icon: const Icon(
-                                      Icons.volume_up,
-                                      color: BossColors.amberGlow,
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text('Copied reply'),
+                                                duration: Duration(seconds: 1),
+                                              ),
+                                            );
+                                          },
+                                          child: const Padding(
+                                            padding: EdgeInsets.all(4),
+                                            child: Icon(
+                                              Icons.copy_rounded,
+                                              size: 15,
+                                              color: BossColors.textMuted,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    onPressed: () => _speak(m.content),
-                                  ),
-                                  IconButton(
-                                    iconSize: 16,
-                                    icon: const Icon(
-                                      Icons.copy,
-                                      color: BossColors.textMuted,
-                                    ),
-                                    onPressed: () => Clipboard.setData(
-                                      ClipboardData(text: m.content),
-                                    ),
-                                  ),
                                 ],
                               ),
-                          ],
+                              const SizedBox(height: 8),
+                              SelectableText(
+                                m.content,
+                                style: TextStyle(
+                                  fontFamily: _rawMode ? 'monospace' : null,
+                                  fontSize: 14,
+                                  height: 1.48,
+                                  color: BossColors.textPrimary,
+                                ),
+                              ),
+                              if (m.citations.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: m.citations
+                                      .map(
+                                        (url) => AntiGemPill(
+                                          leading: const Icon(
+                                            Icons.link,
+                                            size: 12,
+                                            color: BossColors.blueBright,
+                                          ),
+                                          label: url,
+                                          maxWidth: 240,
+                                          onTap: () async {
+                                            final u = Uri.tryParse(url);
+                                            if (u != null &&
+                                                await canLaunchUrl(u)) {
+                                              await launchUrl(
+                                                u,
+                                                mode: LaunchMode
+                                                    .externalApplication,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                     );
                   },
                 ),
         ),
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.photo, color: BossColors.blueCore),
-                  onPressed: () => _pickImage(ImageSource.gallery),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.camera_alt, color: BossColors.blueCore),
-                  onPressed: () => _pickImage(ImageSource.camera),
-                ),
-                IconButton(
-                  icon: Icon(
-                    Icons.mic,
-                    color:
-                        _listening ? BossColors.amberGlow : BossColors.blueCore,
+        _buildFloatingComposerDock(s),
+      ],
+    );
+  }
+
+  Widget _buildFloatingComposerDock(BossStrings s) {
+    return AntiGemGlassCard(
+      blur: true,
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      borderRadius: 24,
+      surfaceColor: BossColors.surfaceGlass.withValues(alpha: 0.94),
+      borderColor: _listening
+          ? BossColors.amberGlow.withValues(alpha: 0.70)
+          : BossColors.borderCrisp,
+      glowColor: _listening ? BossColors.amberGlow : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_selectedImage != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: BossColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: BossColors.borderCrisp, width: 1),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(
+                      _selectedImage!,
+                      width: 36,
+                      height: 36,
+                      fit: BoxFit.cover,
+                    ),
                   ),
-                  onPressed: _toggleVoiceInput,
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _input,
-                    onSubmitted: (_) => _busy ? null : _send(),
-                    decoration: InputDecoration(
-                      hintText: s.inputPlaceholder,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Image attached (${(_selectedImage!.length / 1024).round()} KB)',
+                      style: const TextStyle(
+                        color: BossColors.blueBright,
+                        fontSize: 12,
                       ),
                     ),
                   ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.close,
+                      size: 18,
+                      color: BossColors.textMuted,
+                    ),
+                    onPressed: () => setState(() {
+                      _selectedImage = null;
+                      _hudOverrideStatus = null;
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              IconButton(
+                tooltip: 'Attach Photo / Skill',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.add_circle_outline_rounded,
+                  color: BossColors.blueCore,
+                  size: 22,
                 ),
-                const SizedBox(width: 4),
-                IconButton.filled(
+                onPressed: _openAttachmentSheet,
+              ),
+              IconButton(
+                tooltip: 'Voice Input',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  _listening ? Icons.mic : Icons.mic_none_rounded,
+                  color: _listening ? BossColors.amberGlow : BossColors.blueCore,
+                  size: 22,
+                ),
+                onPressed: _toggleVoiceInput,
+              ),
+              Expanded(
+                child: TextField(
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 4,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _busy ? null : _send(),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: BossColors.textPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: s.inputPlaceholder,
+                    filled: false,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 40,
+                height: 40,
+                child: IconButton.filled(
                   style: IconButton.styleFrom(
                     backgroundColor: BossColors.amberGlow,
                     foregroundColor: BossColors.bgDark,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                  icon: const Icon(Icons.send),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: BossColors.bgDark,
+                          ),
+                        )
+                      : const Icon(Icons.arrow_upward_rounded, size: 20),
                   onPressed: _busy ? null : () => _send(),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -4,6 +4,7 @@ import '../models/ai_provider.dart';
 import '../services/ai_service.dart';
 import '../services/secret_store.dart';
 import '../theme/boss_theme.dart';
+import '../widgets/antigem_surface.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AiProvider initialProvider;
@@ -19,6 +20,8 @@ class SettingsScreen extends StatefulWidget {
   final String speechLang;
   final double ttsSpeed;
   final double ttsPitch;
+  final bool embedded;
+  final VoidCallback? onSavedDone;
   final void Function({
     required AiProvider provider,
     required AppUiLanguage uiLanguage,
@@ -58,6 +61,8 @@ class SettingsScreen extends StatefulWidget {
     required this.speechLang,
     required this.ttsSpeed,
     required this.ttsPitch,
+    this.embedded = false,
+    this.onSavedDone,
     required this.onSaved,
     required this.onTestVoice,
   });
@@ -106,6 +111,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialProvider != widget.initialProvider) {
+      _provider = widget.initialProvider;
+      _reloadProviderModel(_provider);
+    }
+    if (oldWidget.uiLanguage != widget.uiLanguage) _uiLang = widget.uiLanguage;
+    if (oldWidget.assistantLanguage != widget.assistantLanguage) {
+      _assistantLang = widget.assistantLanguage;
+    }
+    if (oldWidget.autoSpeak != widget.autoSpeak) _autoSpeak = widget.autoSpeak;
+    if (oldWidget.wakeWordEnabled != widget.wakeWordEnabled) {
+      _wakeWordEnabled = widget.wakeWordEnabled;
+    }
+    if (oldWidget.glitterEnabled != widget.glitterEnabled) {
+      _glitter = widget.glitterEnabled;
+    }
+    if (oldWidget.useVectorRobot != widget.useVectorRobot) {
+      _useVectorRobot = widget.useVectorRobot;
+    }
+  }
+
+  Future<void> _reloadProviderModel(AiProvider p) async {
+    final model = await _store.readProviderModel(p);
+    if (mounted) {
+      setState(() => _models[p]!.text = model);
+    }
   }
 
   @override
@@ -171,7 +206,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ttsSpeed: _ttsSpeed,
       ttsPitch: _ttsPitch,
     );
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    if (widget.embedded) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Settings & encrypted keys saved, Boss!')),
+      );
+      widget.onSavedDone?.call();
+    } else {
+      Navigator.pop(context);
+    }
   }
 
   Future<void> _testProviderConnection() async {
@@ -208,290 +251,378 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = BossStrings.forLang(_uiLang);
-    return Scaffold(
-      appBar: AppBar(title: Text(s.navSettings)),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _sectionHeader('Multi-Provider AI Brain (Encrypted Vault)', BossColors.amberGlow),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: AiProvider.values
-                      .map(
-                        (p) => ChoiceChip(
-                          label: Text(p.label),
-                          selected: _provider == p,
-                          onSelected: (_) => setState(() {
-                            _provider = p;
-                            _testResult = null;
-                          }),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 12),
-                if (_provider.requiresApiKey)
-                  TextField(
-                    controller: _keys[_provider],
-                    obscureText: _obscureKey,
-                    decoration: InputDecoration(
-                      labelText: '${_provider.label} API Key (Encrypted)',
-                      helperText: switch (_provider) {
-                        AiProvider.openRouter => 'Free tier key from openrouter.ai/keys',
-                        AiProvider.gemini => 'Google AI Studio key (aistudio.google.com/apikey)',
-                        AiProvider.groq => 'Free fast key from console.groq.com/keys (gsk_...)',
-                        _ => 'Stored locally in Android EncryptedSharedPreferences',
-                      },
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          _obscureKey ? Icons.visibility : Icons.visibility_off,
-                        ),
-                        onPressed: () => setState(() => _obscureKey = !_obscureKey),
-                      ),
-                    ),
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: BossColors.cardElevated,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: BossColors.blueCore.withValues(alpha: 0.4)),
-                    ),
-                    child: const Text(
-                      'Local Ollama runs privately on your device/LAN with NO API key required (ollama serve).',
-                      style: TextStyle(color: BossColors.blueBright, fontSize: 12),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: _provider.suggestedModels
-                      .map(
-                        (m) => ActionChip(
-                          label: Text(m, style: const TextStyle(fontSize: 11)),
-                          onPressed: () =>
-                              setState(() => _models[_provider]!.text = m),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _models[_provider],
-                  decoration: const InputDecoration(labelText: 'Model ID'),
-                ),
-                if (_provider == AiProvider.ollama || _provider == AiProvider.custom) ...[
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _baseUrls[_provider],
-                    decoration: const InputDecoration(
-                      labelText: 'Endpoint Base URL',
-                      hintText: 'http://127.0.0.1:11434/v1 or https://...',
-                    ),
-                  ),
-                ],
-                if (_provider == AiProvider.gemini)
-                  SwitchListTile(
-                    title: const Text('Gemini 503/404 Auto-Retry & Model Fallback'),
-                    subtitle: const Text(
-                      'Automatically retries busy models and falls back across Gemini Flash models.',
-                    ),
-                    value: _geminiFallback,
-                    onChanged: (v) => setState(() => _geminiFallback = v),
-                  ),
-                const SizedBox(height: 10),
-                Row(
+    final body = !_loaded
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+            children: [
+              AntiGemGlassCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    _sectionHeader(
+                      'Multi-Provider AI Brain (Encrypted Vault)',
+                      BossColors.amberGlow,
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: AiProvider.values
+                          .map(
+                            (p) => ChoiceChip(
+                              label: Text(p.label),
+                              selected: _provider == p,
+                              onSelected: (_) => setState(() {
+                                _provider = p;
+                                _testResult = null;
+                              }),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    if (_provider.requiresApiKey)
+                      TextField(
+                        controller: _keys[_provider],
+                        obscureText: _obscureKey,
+                        decoration: InputDecoration(
+                          labelText: '${_provider.label} API Key (Encrypted)',
+                          helperText: switch (_provider) {
+                            AiProvider.openRouter =>
+                              'Free tier key from openrouter.ai/keys',
+                            AiProvider.gemini =>
+                              'Google AI Studio key (aistudio.google.com/apikey)',
+                            AiProvider.groq =>
+                              'Free fast key from console.groq.com/keys (gsk_...)',
+                            _ =>
+                              'Stored locally in Android EncryptedSharedPreferences',
+                          },
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscureKey
+                                  ? Icons.visibility
+                                  : Icons.visibility_off,
+                            ),
+                            onPressed: () =>
+                                setState(() => _obscureKey = !_obscureKey),
+                          ),
+                        ),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: BossColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: BossColors.blueCore.withValues(alpha: 0.4),
+                            width: 1,
+                          ),
+                        ),
+                        child: const Text(
+                          'Local Ollama runs privately on your device/LAN with NO API key required (ollama serve).',
+                          style: TextStyle(
+                            color: BossColors.blueBright,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: _provider.suggestedModels
+                          .map(
+                            (m) => ActionChip(
+                              label: Text(m, style: const TextStyle(fontSize: 11)),
+                              onPressed: () =>
+                                  setState(() => _models[_provider]!.text = m),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _models[_provider],
+                      decoration: const InputDecoration(labelText: 'Model ID'),
+                    ),
+                    if (_provider == AiProvider.ollama ||
+                        _provider == AiProvider.custom) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _baseUrls[_provider],
+                        decoration: const InputDecoration(
+                          labelText: 'Endpoint Base URL',
+                          hintText: 'http://127.0.0.1:11434/v1 or https://...',
+                        ),
+                      ),
+                    ],
+                    if (_provider == AiProvider.gemini)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Gemini 503/404 Auto-Retry & Model Fallback',
+                        ),
+                        subtitle: const Text(
+                          'Automatically retries busy models and falls back across Gemini Flash models.',
+                        ),
+                        value: _geminiFallback,
+                        onChanged: (v) => setState(() => _geminiFallback = v),
+                      ),
+                    const SizedBox(height: 10),
                     OutlinedButton.icon(
-                      onPressed: _testingConnection ? null : _testProviderConnection,
+                      onPressed:
+                          _testingConnection ? null : _testProviderConnection,
                       icon: const Icon(Icons.bolt, color: BossColors.amberGlow),
                       label: Text(
                         _testingConnection ? 'Testing...' : 'Test AI Connection',
                       ),
                     ),
+                    if (_testResult != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _testResult!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: _testResult!.startsWith('Connected')
+                              ? BossColors.blueBright
+                              : BossColors.errorCoral,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                if (_testResult != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _testResult!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _testResult!.startsWith('Connected')
-                          ? BossColors.blueBright
-                          : BossColors.errorCoral,
+              ),
+              const SizedBox(height: 12),
+              AntiGemGlassCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionHeader(
+                      'Jarvis Wake-Word, Speech & ElevenLabs',
+                      BossColors.blueCore,
                     ),
-                  ),
-                ],
-                const Divider(height: 30),
-                _sectionHeader('Jarvis Wake-Word, Speech & ElevenLabs', BossColors.blueCore),
-                SwitchListTile(
-                  title: const Text('Require "Jarvis" Wake-Word on Voice Mic'),
-                  subtitle: const Text(
-                    'Matches PDF 2 loop: ignores voice input unless "Jarvis" or "Kettvan" is spoken.',
-                  ),
-                  value: _wakeWordEnabled,
-                  onChanged: (v) => setState(() => _wakeWordEnabled = v),
-                ),
-                Wrap(
-                  spacing: 8,
-                  children: const [
-                    ('ta-IN', 'தமிழ் (ta-IN)'),
-                    ('en-IN', 'English IN (en-IN)'),
-                    ('en-US', 'English US (en-US)'),
-                  ]
-                      .map((pair) => ChoiceChip(
-                            label: Text(pair.$2),
-                            selected: _speechLang == pair.$1,
-                            onSelected: (_) => setState(() => _speechLang = pair.$1),
-                          ))
-                      .toList(),
-                ),
-                SwitchListTile(
-                  title: const Text('Auto-Speak AI Replies'),
-                  value: _autoSpeak,
-                  onChanged: (v) => setState(() => _autoSpeak = v),
-                ),
-                SwitchListTile(
-                  title: const Text('Use ElevenLabs Voice API (with TTS fallback)'),
-                  subtitle: const Text(
-                    'Enter ElevenLabs API Key + Voice ID from Voice Lab below.',
-                  ),
-                  value: _useElevenLabs,
-                  onChanged: (v) => setState(() => _useElevenLabs = v),
-                ),
-                if (_useElevenLabs) ...[
-                  TextField(
-                    controller: _elevenLabsKey,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'ELEVENLABS_API_KEY (Encrypted)',
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Require "Jarvis" Wake-Word on Voice Mic'),
+                      subtitle: const Text(
+                        'Matches PDF 2 loop: ignores voice input unless "Jarvis" or "Kettvan" is spoken.',
+                      ),
+                      value: _wakeWordEnabled,
+                      onChanged: (v) => setState(() => _wakeWordEnabled = v),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _elevenLabsVoiceId,
-                    decoration: const InputDecoration(
-                      labelText: 'ELEVENLABS_VOICE_ID (e.g. JBFqnCBsd6RMkjVDRZzb)',
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: const [
+                        ('ta-IN', 'தமிழ் (ta-IN)'),
+                        ('en-IN', 'English IN (en-IN)'),
+                        ('en-US', 'English US (en-US)'),
+                      ]
+                          .map((pair) => ChoiceChip(
+                                label: Text(pair.$2),
+                                selected: _speechLang == pair.$1,
+                                onSelected: (_) =>
+                                    setState(() => _speechLang = pair.$1),
+                              ))
+                          .toList(),
                     ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Auto-Speak AI Replies'),
+                      value: _autoSpeak,
+                      onChanged: (v) => setState(() => _autoSpeak = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Use ElevenLabs Voice API (with TTS fallback)',
+                      ),
+                      subtitle: const Text(
+                        'Enter ElevenLabs API Key + Voice ID from Voice Lab below.',
+                      ),
+                      value: _useElevenLabs,
+                      onChanged: (v) => setState(() => _useElevenLabs = v),
+                    ),
+                    if (_useElevenLabs) ...[
+                      TextField(
+                        controller: _elevenLabsKey,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'ELEVENLABS_API_KEY (Encrypted)',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _elevenLabsVoiceId,
+                        decoration: const InputDecoration(
+                          labelText:
+                              'ELEVENLABS_VOICE_ID (e.g. JBFqnCBsd6RMkjVDRZzb)',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Text('Android TTS Speed: ${_ttsSpeed.toStringAsFixed(2)}x'),
+                    Slider(
+                      value: _ttsSpeed,
+                      min: 0.6,
+                      max: 1.5,
+                      onChanged: (v) => setState(() => _ttsSpeed = v),
+                    ),
+                    Text('Android TTS Pitch: ${_ttsPitch.toStringAsFixed(2)}x'),
+                    Slider(
+                      value: _ttsPitch,
+                      min: 0.7,
+                      max: 1.4,
+                      onChanged: (v) => setState(() => _ttsPitch = v),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => widget.onTestVoice(
+                        _ttsSpeed,
+                        _ttsPitch,
+                        _assistantLang,
+                        _useElevenLabs,
+                        _elevenLabsKey.text.trim(),
+                        _elevenLabsVoiceId.text.trim(),
+                      ),
+                      icon: const Icon(Icons.volume_up),
+                      label: const Text('Test Jarvis Voice'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              AntiGemGlassCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionHeader(
+                      'UI & Assistant Language',
+                      BossColors.amberGlow,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: AppUiLanguage.values
+                          .map((l) => ChoiceChip(
+                                label: Text(l.label),
+                                selected: _uiLang == l,
+                                onSelected: (_) => setState(() => _uiLang = l),
+                              ))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: AssistantLanguage.values
+                          .map((l) => ChoiceChip(
+                                label: Text(l.label),
+                                selected: _assistantLang == l,
+                                onSelected: (_) =>
+                                    setState(() => _assistantLang = l),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              AntiGemGlassCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionHeader(
+                      'KETTVAN Core Visuals & Video Studio Keys',
+                      BossColors.blueCore,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('CustomPainter KETTVAN Vector Armor'),
+                      subtitle: const Text('Turn off to display 3D PNG Armor Sprite'),
+                      value: _useVectorRobot,
+                      onChanged: (v) => setState(() => _useVectorRobot = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Amber & Blue Glitter Particles'),
+                      value: _glitter,
+                      onChanged: (v) => setState(() => _glitter = v),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: AnimationMode.values
+                          .map((m) => ChoiceChip(
+                                label: Text(m.label),
+                                selected: _animMode == m,
+                                onSelected: (_) =>
+                                    setState(() => _animMode = m),
+                              ))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _pexelsKey,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText:
+                            'Optional Pexels API Key (for Video Editor B-Roll)',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: BossColors.amberGlow,
+                  foregroundColor: BossColors.bgDark,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  const SizedBox(height: 8),
-                ],
-                Text('Android TTS Speed: ${_ttsSpeed.toStringAsFixed(2)}x'),
-                Slider(
-                  value: _ttsSpeed,
-                  min: 0.6,
-                  max: 1.5,
-                  onChanged: (v) => setState(() => _ttsSpeed = v),
                 ),
-                Text('Android TTS Pitch: ${_ttsPitch.toStringAsFixed(2)}x'),
-                Slider(
-                  value: _ttsPitch,
-                  min: 0.7,
-                  max: 1.4,
-                  onChanged: (v) => setState(() => _ttsPitch = v),
+                onPressed: _save,
+                child: Text(
+                  s.saveSettingsBtn,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => widget.onTestVoice(
-                    _ttsSpeed,
-                    _ttsPitch,
-                    _assistantLang,
-                    _useElevenLabs,
-                    _elevenLabsKey.text.trim(),
-                    _elevenLabsVoiceId.text.trim(),
-                  ),
-                  icon: const Icon(Icons.volume_up),
-                  label: const Text('Test Jarvis Voice'),
-                ),
-                const Divider(height: 30),
-                _sectionHeader('UI & Assistant Language', BossColors.amberGlow),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: AppUiLanguage.values
-                      .map((l) => ChoiceChip(
-                            label: Text(l.label),
-                            selected: _uiLang == l,
-                            onSelected: (_) => setState(() => _uiLang = l),
-                          ))
-                      .toList(),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: AssistantLanguage.values
-                      .map((l) => ChoiceChip(
-                            label: Text(l.label),
-                            selected: _assistantLang == l,
-                            onSelected: (_) => setState(() => _assistantLang = l),
-                          ))
-                      .toList(),
-                ),
-                const Divider(height: 30),
-                _sectionHeader('KETTVAN Core Visuals & Video Studio Keys', BossColors.blueCore),
-                SwitchListTile(
-                  title: const Text('CustomPainter KETTVAN Vector Armor'),
-                  subtitle: const Text('Turn off to display 3D PNG Armor Sprite'),
-                  value: _useVectorRobot,
-                  onChanged: (v) => setState(() => _useVectorRobot = v),
-                ),
-                SwitchListTile(
-                  title: const Text('Amber & Blue Glitter Particles'),
-                  value: _glitter,
-                  onChanged: (v) => setState(() => _glitter = v),
-                ),
-                Wrap(
-                  spacing: 8,
-                  children: AnimationMode.values
-                      .map((m) => ChoiceChip(
-                            label: Text(m.label),
-                            selected: _animMode == m,
-                            onSelected: (_) => setState(() => _animMode = m),
-                          ))
-                      .toList(),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _pexelsKey,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Optional Pexels API Key (for Video Editor B-Roll)',
-                  ),
-                ),
-                const SizedBox(height: 22),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: BossColors.amberGlow,
-                    foregroundColor: BossColors.bgDark,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  onPressed: _save,
-                  child: Text(
-                    s.saveSettingsBtn,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
+          );
+
+    if (widget.embedded) {
+      return body;
+    }
+
+    return Scaffold(
+      backgroundColor: BossColors.bgCanvas,
+      appBar: AppBar(title: Text(s.navSettings)),
+      body: body,
     );
   }
 
   Widget _sectionHeader(String text, Color color) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.bold,
-            fontSize: 13.5,
-            letterSpacing: 0.5,
-          ),
+        child: Row(
+          children: [
+            AntiGemStatusDot(color: color, size: 7),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13.5,
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ),
+          ],
         ),
       );
 }

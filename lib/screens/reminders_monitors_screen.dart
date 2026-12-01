@@ -5,6 +5,7 @@ import '../services/feature_parsers.dart';
 import '../services/memory_skill_service.dart';
 import '../services/reminder_notification_service.dart';
 import '../theme/boss_theme.dart';
+import '../widgets/antigem_surface.dart';
 
 class RemindersMonitorsScreen extends StatefulWidget {
   final List<ReminderItem> reminders;
@@ -12,6 +13,9 @@ class RemindersMonitorsScreen extends StatefulWidget {
   final Future<void> Function(ReminderItem item) onAddReminder;
   final Future<void> Function(int id) onDeleteReminder;
   final void Function(String prompt) onRunMonitorInChat;
+  final bool embedded;
+  final VoidCallback? onSwitchToChat;
+  final void Function(String command)? onQuickAutomationCommand;
 
   const RemindersMonitorsScreen({
     super.key,
@@ -20,6 +24,9 @@ class RemindersMonitorsScreen extends StatefulWidget {
     required this.onAddReminder,
     required this.onDeleteReminder,
     required this.onRunMonitorInChat,
+    this.embedded = false,
+    this.onSwitchToChat,
+    this.onQuickAutomationCommand,
   });
 
   @override
@@ -98,83 +105,108 @@ class _RemindersMonitorsScreenState extends State<RemindersMonitorsScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Reminders & Scheduled Monitors'),
-        bottom: TabBar(
-          controller: _tabs,
-          indicatorColor: BossColors.amberGlow,
-          tabs: [
-            Tab(text: 'Reminders (${widget.reminders.length})'),
-            Tab(text: 'Monitors (${_monitors.length})'),
-          ],
+    final tabBar = Container(
+      decoration: const BoxDecoration(
+        color: BossColors.bgCanvas,
+        border: Border(
+          bottom: BorderSide(color: BossColors.borderSubtle, width: 1),
         ),
       ),
-      body: TabBarView(
+      child: TabBar(
         controller: _tabs,
-        children: [
-          _buildRemindersTab(),
-          _buildMonitorsTab(),
+        indicatorColor: BossColors.amberGlow,
+        labelColor: BossColors.amberBright,
+        unselectedLabelColor: BossColors.textMuted,
+        tabs: [
+          Tab(text: 'Reminders (${widget.reminders.length})'),
+          Tab(text: 'Monitors & Actions (${_monitors.length})'),
         ],
       ),
+    );
+
+    final tabViews = TabBarView(
+      controller: _tabs,
+      children: [
+        _buildRemindersTab(),
+        _buildMonitorsTab(),
+      ],
+    );
+
+    if (widget.embedded) {
+      return Column(
+        children: [
+          tabBar,
+          Expanded(child: tabViews),
+        ],
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: BossColors.bgCanvas,
+      appBar: AppBar(
+        title: const Text('Reminders & Scheduled Monitors'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(48),
+          child: tabBar,
+        ),
+      ),
+      body: tabViews,
     );
   }
 
   Widget _buildRemindersTab() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Tamil / English / Tanglish Reminder',
-                  style: TextStyle(
-                    color: BossColors.amberGlow,
-                    fontWeight: FontWeight.bold,
-                  ),
+        AntiGemGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Tamil / English / Tanglish Reminder',
+                style: TextStyle(
+                  color: BossColors.amberGlow,
+                  fontWeight: FontWeight.bold,
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _remCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. "Remind me in 20 mins to drink water"',
-                  ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _remCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. "Remind me in 20 mins to drink water"',
                 ),
-                if (_parseError != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _parseError!,
-                    style: const TextStyle(color: BossColors.errorCoral, fontSize: 12),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _createNaturalReminder,
-                      icon: const Icon(Icons.alarm_add),
-                      label: const Text('Schedule Reminder'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        await ReminderNotificationService().showInstant(
-                          id: 99999,
-                          title: 'KETTVAN Jarvis Test',
-                          body: 'Notifications are active, Boss!',
-                        );
-                      },
-                      icon: const Icon(Icons.notifications_active),
-                      label: const Text('Test Alert'),
-                    ),
-                  ],
+              ),
+              if (_parseError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _parseError!,
+                  style: const TextStyle(color: BossColors.errorCoral, fontSize: 12),
                 ),
               ],
-            ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _createNaturalReminder,
+                    icon: const Icon(Icons.alarm_add),
+                    label: const Text('Schedule Reminder'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await ReminderNotificationService().showInstant(
+                        id: 99999,
+                        title: 'KETTVAN Jarvis Test',
+                        body: 'Notifications are active, Boss!',
+                      );
+                    },
+                    icon: const Icon(Icons.notifications_active),
+                    label: const Text('Test Alert'),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -190,8 +222,11 @@ class _RemindersMonitorsScreenState extends State<RemindersMonitorsScreen>
           )
         else
           ...widget.reminders.map(
-            (r) => Card(
+            (r) => AntiGemGlassCard(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: ListTile(
+                contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.alarm, color: BossColors.amberGlow),
                 title: Text(r.title),
                 subtitle: Text(
@@ -214,45 +249,84 @@ class _RemindersMonitorsScreenState extends State<RemindersMonitorsScreen>
 
   Widget _buildMonitorsTab() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
+        if (widget.onQuickAutomationCommand != null) ...[
+          AntiGemGlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Add OpenJarvis Scheduled Monitor',
+                  'Quick Phone & Jarvis Automations',
                   style: TextStyle(
-                    color: BossColors.blueCore,
+                    color: BossColors.amberGlow,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: _monTitleCtrl,
-                  decoration: const InputDecoration(labelText: 'Monitor Title'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _monPromptCtrl,
-                  decoration: const InputDecoration(labelText: 'Monitor Prompt'),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _addMonitor,
-                  icon: const Icon(Icons.add_task),
-                  label: const Text('Add Monitor'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ('Open Settings', 'open settings', Icons.settings_applications),
+                    ('Open YouTube', 'open youtube', Icons.play_circle_outline),
+                    ('Open Maps', 'open maps', Icons.map_outlined),
+                    ('Remind 15m', 'Remind me in 15 mins to check status', Icons.alarm_on),
+                  ]
+                      .map(
+                        (item) => AntiGemPill(
+                          leading: Icon(item.$3, size: 14, color: BossColors.blueCore),
+                          label: item.$1,
+                          onTap: () {
+                            widget.onSwitchToChat?.call();
+                            widget.onQuickAutomationCommand?.call(item.$2);
+                          },
+                        ),
+                      )
+                      .toList(),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 12),
+        ],
+        AntiGemGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Add OpenJarvis Scheduled Monitor',
+                style: TextStyle(
+                  color: BossColors.blueCore,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _monTitleCtrl,
+                decoration: const InputDecoration(labelText: 'Monitor Title'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _monPromptCtrl,
+                decoration: const InputDecoration(labelText: 'Monitor Prompt'),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _addMonitor,
+                icon: const Icon(Icons.add_task),
+                label: const Text('Add Monitor'),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         ..._monitors.map(
-          (m) => Card(
+          (m) => AntiGemGlassCard(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: ListTile(
+              contentPadding: EdgeInsets.zero,
               title: Text(m.title),
               subtitle: Text(
                 '${m.scheduleLabel}\n${m.prompt}',
@@ -261,7 +335,11 @@ class _RemindersMonitorsScreenState extends State<RemindersMonitorsScreen>
               isThreeLine: true,
               trailing: FilledButton(
                 onPressed: () {
-                  Navigator.pop(context);
+                  if (widget.embedded) {
+                    widget.onSwitchToChat?.call();
+                  } else {
+                    Navigator.pop(context);
+                  }
                   widget.onRunMonitorInChat(m.prompt);
                 },
                 child: const Text('Run'),
